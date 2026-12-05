@@ -1,0 +1,392 @@
+'use strict';
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const P = require('../public/plan.js');
+const SEED = require('../exercises.seed');
+
+const EX = Object.fromEntries(SEED.map((e) => [e.slug, e]));
+const TODAY = new Date(2026, 11, 7); // a Monday, so plans start today
+
+/** A plan state with no races unless given, starting TODAY. */
+function makeState({ settings = {}, races = [], weeks = {} } = {}) {
+  const s = P.defaults(TODAY);
+  Object.assign(s.settings, settings);
+  s.races = races;
+  s.weeks = weeks;
+  return s;
+}
+/** A race on the given weekday (0 = Monday) of the given plan week (0-based). */
+function race(week, { weekday = 6, dist = 'Marathon', priority = 'A', name = 'Test race' } = {}) {
+  return { id: 'r' + week + dist + priority, name, dist, priority, date: P.iso(P.addDays(TODAY, week * 7 + weekday)) };
+}
+const phases = (plan) => plan.map((w) => w.phase);
+const sum = (arr) => arr.reduce((a, b) => a + b, 0);
+const daysOf = (state, plan, i) => P.sessions(plan[i], { state, plan, exercises: EX });
+
+describe('date and number helpers', () => {
+  test('parse accepts YYYY-MM-DD and rejects anything else', () => {
+    assert.deepEqual(P.parse('2027-03-28'), new Date(2027, 2, 28));
+    for (const bad of ['', null, undefined, '2027-3-28', '28/03/2027', 'not a date']) {
+      assert.equal(P.parse(bad), null, String(bad));
+    }
+  });
+
+  test('iso and parse round-trip', () => {
+    const d = new Date(2027, 0, 5);
+    assert.deepEqual(P.parse(P.iso(d)), d);
+  });
+
+  test('monday returns the Monday of the same week', () => {
+    assert.deepEqual(P.monday(new Date(2026, 11, 13)), new Date(2026, 11, 7)); // Sunday
+    assert.deepEqual(P.monday(new Date(2026, 11, 7)), new Date(2026, 11, 7)); // Monday
+    assert.deepEqual(P.monday(new Date(2026, 11, 9)), new Date(2026, 11, 7)); // Wednesday
+  });
+
+  test('addDays keeps local midnight across daylight saving changes', () => {
+    const d = P.addDays(new Date(2027, 2, 22), 14); // spans late-March DST in Europe and the US
+    assert.equal(d.getHours(), 0);
+    assert.equal(d.getDate(), 5);
+  });
+
+  test('r1 rounds to the nearest half', () => {
+    assert.equal(P.r1(4.2), 4);
+    assert.equal(P.r1(4.3), 4.5);
+    assert.equal(P.r1(4.76), 5);
+  });
+
+  test('mod7 wraps negatives', () => {
+    assert.equal(P.mod7(-1), 6);
+    assert.equal(P.mod7(9), 2);
+  });
+});
+
+describe('defaults and normalize', () => {
+  test('defaults start on the Monday of today with one A marathon', () => {
+    const s = P.defaults(new Date(2026, 11, 10));
+    assert.equal(s.settings.start, '2026-12-07');
+    assert.equal(s.races.length, 1);
+    assert.equal(s.races[0].priority, 'A');
+    assert.equal(s.races[0].dist, 'Marathon');
+  });
+
+  test('normalize turns junk into a usable state', () => {
+    for (const junk of [null, undefined, 42, 'x', []]) {
+      const s = P.normalize(junk);
+      assert.ok(P.parse(s.settings.start));
+      assert.ok(Array.isArray(s.races));
+    }
+  });
+
+  test('normalize clamps and repairs settings', () => {
+    const s = P.normalize({ settings: { days: 12, units: 'furlongs', baseVol: -5, peakVol: 'lots', start: 'soon', longDay: 9 } });
+    assert.equal(s.settings.days, 7);
+    assert.equal(s.settings.units, 'km');
+    assert.ok(s.settings.baseVol > 0);
+    assert.ok(s.settings.peakVol > 0);
+    assert.ok(P.parse(s.settings.start));
+    assert.equal(s.settings.longDay, 2);
+    assert.equal(P.normalize({ settings: { days: 1 } }).settings.days, 3);
+  });
+
+  test('normalize repairs races and drops non-objects', () => {
+    const s = P.normalize({ races: [null, 'x', { name: 'Odd', dist: '3K', priority: 'Z', date: '2027-01-01' }] });
+    assert.equal(s.races.length, 1);
+    assert.equal(s.races[0].dist, '10K');
+    assert.equal(s.races[0].priority, 'B');
+    assert.ok(s.races[0].id);
+  });
+
+  test('normalize keeps saved weeks', () => {
+    const s = P.normalize({ weeks: { 3: { override: 40, notes: 'hi' } } });
+    assert.equal(s.weeks[3].override, 40);
+  });
+});
+
+describe('genPlan: structure', () => {
+  test('returns 52 consecutive weeks starting on Mondays', () => {
+    const plan = P.genPlan(makeState());
+    assert.equal(plan.length, 52);
+    plan.forEach((w, i) => {
+      assert.equal(w.i, i);
+      assert.equal(w.start.getDay(), 1, `week ${i} starts on a Monday`);
+      if (i) assert.equal(Math.round((w.start - plan[i - 1].start) / P.DAY), 7);
+    });
+  });
+
+  test('a start date mid-week snaps to that week’s Monday', () => {
+    const plan = P.genPlan(makeState({ settings: { start: '2026-12-10' } }));
+    assert.equal(P.iso(plan[0].start), '2026-12-07');
+  });
+
+  test('with no races every week is base', () => {
+    assert.ok(phases(P.genPlan(makeState())).every((p) => p === 'base'));
+  });
+
+  test('races outside the 52 weeks or without a date are ignored', () => {
+    const s = makeState({ races: [race(-2), race(60), { id: 'x', name: 'No date', dist: '5K', priority: 'A', date: '' }] });
+    assert.ok(phases(P.genPlan(s)).every((p) => p === 'base'));
+  });
+});
+
+describe('genPlan: phases around races', () => {
+  test('A marathon gets build, peak, two-week taper, race and two recovery weeks', () => {
+    const plan = P.genPlan(makeState({ races: [race(20)] }));
+    const p = phases(plan);
+    assert.deepEqual(p.slice(0, 7), Array(7).fill('base'));
+    assert.deepEqual(p.slice(7, 15), Array(8).fill('build'));
+    assert.deepEqual(p.slice(15, 18), Array(3).fill('peak'));
+    assert.deepEqual(p.slice(18, 20), ['taper', 'taper']);
+    assert.equal(p[20], 'race');
+    assert.deepEqual(p.slice(21, 23), ['recovery', 'recovery']);
+    assert.equal(p[23], 'base');
+  });
+
+  test('A 10K gets a one-week taper and one recovery week', () => {
+    const p = phases(P.genPlan(makeState({ races: [race(20, { dist: '10K' })] })));
+    assert.deepEqual(p.slice(16, 23), ['peak', 'peak', 'peak', 'taper', 'race', 'recovery', 'base']);
+    assert.equal(p[15], 'build');
+  });
+
+  test('B race gets one taper week and one recovery week, no build or peak', () => {
+    const p = phases(P.genPlan(makeState({ races: [race(10, { dist: 'Half marathon', priority: 'B' })] })));
+    assert.deepEqual(p.slice(8, 13), ['base', 'taper', 'race', 'recovery', 'base']);
+    assert.ok(!p.includes('build') && !p.includes('peak'));
+  });
+
+  test('C race is just a race week', () => {
+    const p = phases(P.genPlan(makeState({ races: [race(10, { dist: '5K', priority: 'C' })] })));
+    assert.deepEqual(p.slice(9, 12), ['base', 'race', 'base']);
+  });
+
+  test('an A race’s build overrides a nearby B race’s taper, but race weeks always stay race weeks', () => {
+    const p = phases(P.genPlan(makeState({ races: [race(20), race(12, { dist: '10K', priority: 'B' })] })));
+    assert.equal(p[12], 'race');
+    assert.equal(p[11], 'build');
+    assert.equal(p[20], 'race');
+  });
+
+  test('week races list the highest priority first', () => {
+    const plan = P.genPlan(makeState({ races: [race(10, { weekday: 2, dist: '5K', priority: 'C' }), race(10, { weekday: 6, dist: '10K', priority: 'B' })] }));
+    assert.deepEqual(plan[10].races.map((r) => r.priority), ['B', 'C']);
+  });
+
+  test('a race early in the plan builds as much as fits', () => {
+    const p = phases(P.genPlan(makeState({ races: [race(4)] })));
+    assert.deepEqual(p.slice(0, 5), ['peak', 'peak', 'taper', 'taper', 'race']);
+  });
+});
+
+describe('genPlan: weekly volume', () => {
+  test('first week equals current volume', () => {
+    assert.equal(P.genPlan(makeState({ settings: { baseVol: 33 } }))[0].vol, 33);
+  });
+
+  test('volume never rises more than 8% a week (allowing for rounding)', () => {
+    const plan = P.genPlan(makeState({ races: [race(30)] }));
+    let last = plan[0].vol;
+    for (const w of plan.slice(1)) {
+      if (w.phase === 'race') break;
+      if (!w.cutback) { assert.ok(w.vol <= Math.round(last * 1.08) + 1, `week ${w.i}: ${w.vol} after ${last}`); last = w.vol; }
+    }
+  });
+
+  test('every fourth training week is an easier week at about 75%', () => {
+    const plan = P.genPlan(makeState());
+    plan.forEach((w) => assert.equal(w.cutback, (w.i + 1) % 4 === 0, `week ${w.i}`));
+    assert.ok(Math.abs(plan[3].vol - plan[2].vol * 1.08 * 0.75) <= 1);
+  });
+
+  test('base volume levels off at 80% of peak', () => {
+    const plan = P.genPlan(makeState({ settings: { baseVol: 30, peakVol: 60 } }));
+    assert.ok(plan.every((w) => w.vol <= 48));
+    assert.equal(Math.max(...plan.map((w) => w.vol)), 48);
+  });
+
+  test('training weeks never exceed peak volume', () => {
+    for (const dist of Object.keys(P.DIST)) {
+      const plan = P.genPlan(makeState({ settings: { peakVol: 70 }, races: [race(25, { dist })] }));
+      plan.filter((w) => w.phase !== 'race').forEach((w) => assert.ok(w.vol <= 70, `${dist} week ${w.i}: ${w.vol}`));
+      assert.equal(Math.max(...plan.filter((w) => w.phase === 'peak').map((w) => w.vol)), 70, dist);
+    }
+  });
+
+  test('taper weeks step down and race week includes the race distance', () => {
+    const plan = P.genPlan(makeState({ races: [race(25)] }));
+    assert.ok(plan[23].vol < plan[22].vol);
+    assert.ok(plan[24].vol < plan[23].vol);
+    assert.ok(plan[25].vol >= 42.2);
+  });
+
+  test('race week volume covers the race in miles too', () => {
+    const plan = P.genPlan(makeState({ settings: { units: 'mi', baseVol: 10, peakVol: 15 }, races: [race(25)] }));
+    assert.ok(plan[25].vol >= 26.2);
+  });
+
+  test('recovery weeks are well below the week before the race', () => {
+    const plan = P.genPlan(makeState({ races: [race(25)] }));
+    assert.ok(plan[26].vol < plan[22].vol * 0.6);
+    assert.ok(plan[27].vol > plan[26].vol);
+  });
+
+  test('a manual override replaces the volume but keeps the suggestion', () => {
+    const plan = P.genPlan(makeState({ weeks: { 5: { override: 99 } } }));
+    assert.equal(plan[5].vol, 99);
+    assert.notEqual(plan[5].auto, 99);
+    assert.equal(P.genPlan(makeState({ weeks: { 5: { override: '' } } }))[5].vol, plan[5].auto);
+  });
+
+  test('peak lower than current volume still produces a sensible plan', () => {
+    const plan = P.genPlan(makeState({ settings: { baseVol: 50, peakVol: 30 }, races: [race(20)] }));
+    assert.ok(plan.every((w) => Number.isFinite(w.vol) && w.vol > 0));
+  });
+});
+
+describe('sessions: daily breakdown', () => {
+  test('every workout the planner uses exists in the library', () => {
+    const used = new Set(['rest', 'easy-run', 'recovery-run', 'shakeout', 'race-week-sharpener', 'race-day', 'long-run-short']);
+    for (const set of [...Object.values(P.PHASE_EX), ...Object.values(P.PEAK_EX)]) {
+      for (const slug of Object.values(set)) if (slug) used.add(slug);
+    }
+    for (const slug of used) assert.ok(EX[slug], `missing from library: ${slug}`);
+  });
+
+  test('days add up to the week and match run days, for every setup', () => {
+    for (let days = 3; days <= 7; days++) {
+      for (let longDay = 0; longDay < 7; longDay++) {
+        const state = makeState({ settings: { days, longDay }, races: [race(30, { weekday: longDay })] });
+        const plan = P.genPlan(state);
+        plan.forEach((w) => {
+          const ss = daysOf(state, plan, w.i);
+          assert.equal(ss.length, 7);
+          assert.ok(ss.every((d) => d.dist >= 0));
+          const total = sum(ss.map((d) => d.dist));
+          assert.ok(Math.abs(total - w.vol) <= 1.75, `days=${days} long=${longDay} week ${w.i}: ${total} vs ${w.vol}`);
+          if (w.phase !== 'race') {
+            assert.equal(ss.filter((d) => d.dist > 0).length, days, `run days, week ${w.i}`);
+            assert.ok(ss.filter((d) => d.dist === 0).every((d) => d.slug === 'rest'));
+          }
+        });
+      }
+    }
+  });
+
+  test('the long run is on the chosen day and is the longest run', () => {
+    const state = makeState({ settings: { longDay: 5 } });
+    const plan = P.genPlan(state);
+    const ss = daysOf(state, plan, 2);
+    assert.equal(EX[ss[5].slug].category, 'long');
+    assert.equal(ss[5].dist, Math.max(...ss.map((d) => d.dist)));
+  });
+
+  test('each phase uses the right kind of sessions', () => {
+    const state = makeState({ races: [race(25)] });
+    const plan = P.genPlan(state);
+    const slugs = (i) => daysOf(state, plan, i).map((d) => d.slug);
+    assert.ok(slugs(0).includes('strides'));
+    assert.ok(slugs(0).includes('long-run'));
+    assert.ok(slugs(13).includes('tempo-run'));
+    assert.ok(slugs(13).includes('intervals-1k'));
+    assert.ok(slugs(20).includes('long-run-mp'));
+    assert.ok(slugs(20).includes('mp-2x20'));
+    assert.ok(slugs(23).includes('taper-sharpener'));
+    assert.ok(slugs(23).includes('long-run-short'));
+    assert.ok(slugs(26).filter((s) => s !== 'rest').every((s) => s === 'recovery-run'));
+  });
+
+  test('peak sessions match the goal race distance', () => {
+    for (const [dist, set] of Object.entries(P.PEAK_EX)) {
+      const state = makeState({ races: [race(25, { dist })] });
+      const plan = P.genPlan(state);
+      const peakWeek = plan.find((w) => w.phase === 'peak' && !w.cutback);
+      assert.ok(daysOf(state, plan, peakWeek.i).some((d) => d.slug === set.a), dist);
+    }
+  });
+
+  test('easier weeks shorten the long run and drop the second workout', () => {
+    const state = makeState();
+    const plan = P.genPlan(state);
+    const ss = daysOf(state, plan, 3);
+    assert.equal(ss[6].slug, 'long-run-short');
+    assert.ok(!ss.some((d) => d.slug === 'hill-sprints'));
+  });
+
+  test('three run days get only one workout', () => {
+    const state = makeState({ settings: { days: 3 }, races: [race(25)] });
+    const plan = P.genPlan(state);
+    assert.equal(daysOf(state, plan, 13).filter((d) => EX[d.slug].category === 'workout').length, 1);
+  });
+
+  test('race week puts the race on its day with a shakeout the day before', () => {
+    const state = makeState({ races: [race(20, { weekday: 6, name: 'Valencia' })] });
+    const plan = P.genPlan(state);
+    const ss = daysOf(state, plan, 20);
+    assert.equal(ss[6].slug, 'race-day');
+    assert.equal(ss[6].dist, 42.2);
+    assert.match(ss[6].note, /Valencia/);
+    assert.equal(ss[5].slug, 'shakeout');
+    assert.ok(ss.some((d) => d.slug === 'race-week-sharpener'));
+  });
+
+  test('a midweek race gets easy running after it', () => {
+    const state = makeState({ settings: { days: 6 }, races: [race(10, { weekday: 2, dist: '5K', priority: 'B' })] });
+    const plan = P.genPlan(state);
+    const ss = daysOf(state, plan, 10);
+    assert.equal(ss[2].slug, 'race-day');
+    assert.ok(ss.slice(3).filter((d) => d.slug !== 'rest').every((d) => d.slug === 'recovery-run'));
+  });
+
+  test('race distance is in miles when units are miles', () => {
+    const state = makeState({ settings: { units: 'mi' }, races: [race(20, { dist: 'Half marathon' })] });
+    const plan = P.genPlan(state);
+    assert.equal(daysOf(state, plan, 20)[6].dist, 13.1);
+  });
+});
+
+describe('sessions: swaps', () => {
+  test('swapping a run for cross-training moves its distance to the other runs', () => {
+    const base = makeState();
+    const plan0 = P.genPlan(base);
+    const before = daysOf(base, plan0, 1);
+    const state = makeState({ weeks: { 1: { swaps: { 1: 'cross-training' } } } });
+    const plan = P.genPlan(state);
+    const after = daysOf(state, plan, 1);
+    assert.equal(after[1].slug, 'cross-training');
+    assert.equal(after[1].dist, 0);
+    assert.ok(after[1].swapped);
+    assert.equal(after[1].planned, before[1].slug);
+    assert.ok(Math.abs(sum(after.map((d) => d.dist)) - plan[1].vol) <= 1.75);
+    assert.ok(after[6].dist > before[6].dist);
+  });
+
+  test('swapping a rest day for a run gives it distance', () => {
+    const state = makeState({ weeks: { 1: { swaps: { 0: 'easy-run' } } } });
+    const plan = P.genPlan(state);
+    assert.ok(daysOf(state, plan, 1)[0].dist > 0);
+  });
+
+  test('unknown workouts are ignored', () => {
+    const state = makeState({ weeks: { 1: { swaps: { 1: 'does-not-exist' } } } });
+    const plan = P.genPlan(state);
+    assert.ok(!daysOf(state, plan, 1)[1].swapped);
+  });
+
+  test('race day can’t be swapped away', () => {
+    const state = makeState({ races: [race(20)], weeks: { 20: { swaps: { 6: 'rest' } } } });
+    const plan = P.genPlan(state);
+    assert.equal(daysOf(state, plan, 20)[6].slug, 'race-day');
+  });
+});
+
+describe('nextGoal', () => {
+  test('prefers the next A race over nearer B and C races', () => {
+    const state = makeState({ races: [race(8, { priority: 'C', dist: '5K' }), race(12, { priority: 'B', dist: '10K' }), race(25)] });
+    const plan = P.genPlan(state);
+    assert.equal(P.nextGoal(plan, 0).w, 25);
+    assert.equal(P.nextGoal(plan, 26), null);
+  });
+
+  test('falls back to the next race of any priority', () => {
+    const plan = P.genPlan(makeState({ races: [race(8, { priority: 'B', dist: '10K' })] }));
+    assert.equal(P.nextGoal(plan, 0).dist, '10K');
+  });
+});

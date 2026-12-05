@@ -1,0 +1,69 @@
+name: Tests
+
+# Runs on every push and pull request. Render waits for all of these
+# checks to pass before deploying a commit (Auto-Deploy: "After CI Checks Pass").
+on:
+  push:
+  pull_request:
+
+# If you push again before a run finishes, cancel the older run.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22.x, 24.x]
+        # Date logic is time-zone sensitive, so run it in more than one.
+        tz: [UTC, Europe/Madrid, America/New_York]
+    name: Node ${{ matrix.node }} (${{ matrix.tz }})
+    env:
+      TZ: ${{ matrix.tz }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm install
+      - run: npm test
+
+  # The same suite against a real Postgres server, the database the live
+  # site uses on Neon.
+  postgres:
+    name: Postgres (like Neon)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - run: npm install
+      - run: npm test
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - run: npm install
+      - run: npm run test:coverage

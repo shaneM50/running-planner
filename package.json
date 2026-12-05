@@ -1,0 +1,21 @@
+{
+  "name": "running-training-planner",
+  "version": "1.0.0",
+  "description": "Plan a year of running training around your races, with a workout library, PDF exports and email accounts.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --watch --disable-warning=ExperimentalWarning server.js",
+    "test": "node --test --disable-warning=ExperimentalWarning \"test/**/*.test.js\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude=\"test/**\" --disable-warning=ExperimentalWarning \"test/**/*.test.js\"",
+    "set-password": "node --disable-warning=ExperimentalWarning scripts/set-password.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}

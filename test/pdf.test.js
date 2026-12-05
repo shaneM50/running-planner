@@ -1,0 +1,224 @@
+'use strict';
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const { PdfDocument, encode, measure, wrap, truncate } = require('../pdf/writer');
+const { buildPlanPdf, buildWeekPdf } = require('../pdf/exports');
+const P = require('../public/plan.js');
+const SEED = require('../exercises.seed');
+const { pdfText, checkPdfStructure } = require('./helpers');
+
+const EX = Object.fromEntries(SEED.map((e) => [e.slug, e]));
+const TODAY = new Date(2026, 11, 7);
+const NOW = new Date(2026, 11, 5, 12);
+
+function state(over = {}) {
+  const s = P.defaults(TODAY);
+  s.races = [
+    { id: 'm', name: 'Valencia Marathon', date: P.iso(P.addDays(TODAY, 20 * 7 + 6)), dist: 'Marathon', priority: 'A' },
+    { id: 't', name: 'Carrera (San Antón)', date: P.iso(P.addDays(TODAY, 6 * 7 + 6)), dist: '10K', priority: 'B' },
+  ];
+  return Object.assign(s, over);
+}
+
+describe('PDF writer: text encoding', () => {
+  test('keeps ASCII and Latin-1 characters', () => {
+    assert.deepEqual(encode('Ab1'), [0x41, 0x62, 0x31]);
+    assert.deepEqual(encode('éñü'), [0xe9, 0xf1, 0xfc]);
+  });
+
+  test('maps typographic punctuation to WinAnsi', () => {
+    assert.deepEqual(encode('’“”–—…•€×'), [0x92, 0x93, 0x94, 0x96, 0x97, 0x85, 0x95, 0x80, 0xd7]);
+  });
+
+  test('simplifies or replaces characters it can’t show', () => {
+    assert.deepEqual(encode('ő'), [0x6f]); // accent stripped
+    assert.deepEqual(encode('→'), [0x2d, 0x3e]); // ->
+    assert.deepEqual(encode('🏃'), [0x3f]); // ?
+    assert.deepEqual(encode('東'), [0x3f]);
+    assert.deepEqual(encode('a\nb'), [0x61, 0x20, 0x62]);
+  });
+});
+
+describe('PDF writer: measuring and wrapping', () => {
+  test('measures with Helvetica widths', () => {
+    assert.equal(measure('A', 10), 6.67);
+    assert.ok(measure('Week', 10, 'bold') > measure('Week', 10));
+    assert.equal(measure('', 10), 0);
+  });
+
+  test('wrapped lines fit and keep every word', () => {
+    const text = 'Builds your aerobic engine, capillaries and tendon strength with little fatigue, so you can handle the harder sessions.';
+    const lines = wrap(text, 150, 10);
+    assert.ok(lines.length > 1);
+    for (const l of lines) assert.ok(measure(l, 10) <= 150, l);
+    assert.equal(lines.join(' '), text);
+  });
+
+  test('splits words longer than a line and keeps blank lines', () => {
+    const lines = wrap('x'.repeat(80), 60, 10);
+    assert.ok(lines.length > 1);
+    assert.ok(lines.every((l) => measure(l, 10) <= 60));
+    assert.equal(lines.join(''), 'x'.repeat(80));
+    assert.deepEqual(wrap('a\n\nb', 100, 10), ['a', '', 'b']);
+  });
+
+  test('truncates with an ellipsis', () => {
+    const t = truncate('A very long race name indeed', 60, 10);
+    assert.ok(t.endsWith('…'));
+    assert.ok(measure(t, 10) <= 60);
+    assert.equal(truncate('Short', 60, 10), 'Short');
+  });
+});
+
+describe('PDF writer: document structure', () => {
+  test('produces a valid file with correct cross-references', () => {
+    const doc = new PdfDocument({ title: 'Test' });
+    doc.addPage().text(10, 10, 'Hello (world) \\ back');
+    doc.addPage().rect(10, 10, 50, 20, { fill: '#ff0000' });
+    const buf = doc.toBuffer({ compress: false, now: NOW });
+    const s = checkPdfStructure(buf);
+    assert.equal(s.pages, 2);
+    assert.match(buf.toString('latin1'), /\(Hello \\\(world\\\) \\\\ back\) Tj/);
+    assert.equal(pdfText(buf)[0], 'Hello (world) \\ back');
+  });
+
+  test('compressed output has the same text', () => {
+    const doc = new PdfDocument();
+    doc.addPage().text(10, 10, 'Compressed text');
+    assert.equal(pdfText(doc.toBuffer())[0], 'Compressed text');
+  });
+
+  test('rejects bad colours', () => {
+    const doc = new PdfDocument();
+    assert.throws(() => doc.addPage().rect(0, 0, 1, 1, { fill: 'red' }), /Bad colour/);
+  });
+});
+
+describe('overall plan PDF', () => {
+  const buf = buildPlanPdf({ state: state(), locale: 'en-GB', owner: 'ana', now: NOW });
+  const text = pdfText(buf).join('\n');
+
+  test('is a valid multi-page PDF', () => {
+    assert.ok(checkPdfStructure(buf).pages >= 2);
+  });
+
+  test('includes the races, chart legend and all 52 weeks', () => {
+    assert.match(text, /Training plan/);
+    assert.match(text, /Valencia Marathon/);
+    assert.match(text, /Carrera \(San Antón\)/);
+    assert.match(text, /The year at a glance/);
+    assert.match(text, /Week by week/);
+    const weekNumbers = text.split('\n').filter((l) => /^\d{1,2}$/.test(l)).map(Number);
+    for (let i = 1; i <= 52; i++) assert.ok(weekNumbers.includes(i), `week ${i}`);
+  });
+
+  test('leaves out workout details', () => {
+    for (const name of ['Tempo run', 'How to do it', 'Marathon pace 2 × 20 min', 'Easy run + strides']) {
+      assert.ok(!text.includes(name), name);
+    }
+  });
+
+  test('labels pages and the owner', () => {
+    assert.match(text, /Page 1 of \d/);
+    assert.match(text, /Training plan for ana/);
+  });
+
+  test('shows a message when there are no races', () => {
+    const t = pdfText(buildPlanPdf({ state: state({ races: [] }), now: NOW })).join('\n');
+    assert.match(t, /No races added yet/);
+  });
+
+  test('flags races outside the plan', () => {
+    const s = state();
+    s.races.push({ id: 'x', name: 'Next year', date: P.iso(P.addDays(TODAY, 60 * 7)), dist: '5K', priority: 'C' });
+    assert.match(pdfText(buildPlanPdf({ state: s, now: NOW })).join('\n'), /Outside plan/);
+  });
+
+  test('copes with a damaged saved plan', () => {
+    const b = buildPlanPdf({ state: { settings: { days: 'x' }, races: 'nope' }, now: NOW });
+    assert.ok(checkPdfStructure(b).pages >= 1);
+  });
+
+  test('uses miles when the plan does', () => {
+    const t = pdfText(buildPlanPdf({ state: state({ settings: { ...state().settings, units: 'mi', baseVol: 20, peakVol: 40 } }), now: NOW })).join('\n');
+    assert.match(t, /\d+ mi/);
+    assert.ok(!/\d+ km/.test(t));
+  });
+});
+
+describe('weekly PDF', () => {
+  test('lists each day and full details for each workout', () => {
+    const s = state();
+    const buf = buildWeekPdf({ state: s, exercises: EX, weekIndex: 17, locale: 'en-GB', now: NOW });
+    checkPdfStructure(buf);
+    const text = pdfText(buf).join('\n');
+    assert.match(text, /Week 18/);
+    assert.match(text, /Day by day/);
+    for (const d of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) assert.ok(text.includes(d), d);
+    assert.match(text, /Workout details/);
+    for (const slug of ['long-run-mp', 'mp-2x20']) {
+      const e = EX[slug];
+      assert.ok(text.includes(e.name), e.name);
+      assert.ok(text.includes(e.steps[0].slice(0, 25)), `first step of ${slug}`);
+    }
+    assert.match(text, /How to do it/);
+    assert.match(text, /Effort/);
+    assert.ok(!text.includes('Rest day\nNo running'), 'rest days have no details block');
+  });
+
+  test('the day distances add up to the planned total', () => {
+    const s = state();
+    const buf = buildWeekPdf({ state: s, exercises: EX, weekIndex: 10, now: NOW });
+    const plan = P.genPlan(s);
+    const days = P.sessions(plan[10], { state: s, plan, exercises: EX });
+    const total = Math.round(days.reduce((a, d) => a + d.dist, 0) * 10) / 10;
+    assert.ok(pdfText(buf).join('\n').includes(`${total} km`));
+  });
+
+  test('race week shows the race', () => {
+    const text = pdfText(buildWeekPdf({ state: state(), exercises: EX, weekIndex: 20, now: NOW })).join('\n');
+    assert.match(text, /Race: Valencia Marathon/);
+    assert.match(text, /42\.2 km/);
+  });
+
+  test('notes are only included when asked for', () => {
+    const s = state({ weeks: { 5: { notes: 'Left calf tight after Thursday' } } });
+    const without = pdfText(buildWeekPdf({ state: s, exercises: EX, weekIndex: 5, now: NOW })).join('\n');
+    const withNotes = pdfText(buildWeekPdf({ state: s, exercises: EX, weekIndex: 5, includeNotes: true, now: NOW })).join('\n');
+    assert.ok(!without.includes('calf'));
+    assert.match(withNotes, /Left calf tight after Thursday/);
+  });
+
+  test('shows swaps and logged mileage', () => {
+    const s = state({ weeks: { 2: { swaps: { 1: 'fartlek' }, actual: 31.5 } } });
+    const text = pdfText(buildWeekPdf({ state: s, exercises: EX, weekIndex: 2, now: NOW })).join('\n');
+    assert.match(text, /Fartlek \(changed from plan\)/);
+    assert.match(text, /Logged: 31\.5 km/);
+  });
+
+  test('uses the reader’s language for dates', () => {
+    const text = pdfText(buildWeekPdf({ state: state(), exercises: EX, weekIndex: 0, locale: 'es-ES', now: NOW })).join('\n');
+    assert.match(text, /Lunes/);
+    assert.match(text, /dic/);
+  });
+
+  test('falls back to English for unknown or malformed locales', () => {
+    for (const locale of ['zz-ZZ', 'not a locale!!', '', null]) {
+      const text = pdfText(buildWeekPdf({ state: state(), exercises: EX, weekIndex: 0, locale, now: NOW })).join('\n');
+      assert.match(text, /Monday/, String(locale));
+    }
+  });
+
+  test('rejects weeks outside the plan', () => {
+    assert.throws(() => buildWeekPdf({ state: state(), exercises: EX, weekIndex: 52 }), RangeError);
+    assert.throws(() => buildWeekPdf({ state: state(), exercises: EX, weekIndex: -1 }), RangeError);
+  });
+
+  test('long content flows onto more pages with headers on each', () => {
+    const s = state({ weeks: { 5: { notes: 'A long note. '.repeat(400) } } });
+    const buf = buildWeekPdf({ state: s, exercises: EX, weekIndex: 5, includeNotes: true, now: NOW });
+    const pages = pdfText(buf);
+    assert.ok(pages.length >= 3);
+    pages.forEach((p, i) => assert.match(p, new RegExp(`Page ${i + 1} of ${pages.length}`)));
+  });
+});

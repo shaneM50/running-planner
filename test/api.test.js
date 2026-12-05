@@ -1,0 +1,511 @@
+'use strict';
+const { test, describe, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { startServer, client, signedIn } = require('./helpers');
+const { openDatabase } = require('../db');
+const SEED = require('../exercises.seed');
+
+let srv;
+before(async () => { srv = await startServer(); });
+after(async () => { await srv.close(); });
+
+const newWorkout = (over = {}) => ({
+  name: 'Hill repeats', category: 'workout', summary: 'Up and down',
+  purpose: 'Strength', steps: ['Warm up', '6 × 90 s uphill', 'Cool down'],
+  effort: 'RPE 8', tips: ['Jog down'], ...over,
+});
+
+describe('accounts', () => {
+  test('signed-out visitors get no user', async () => {
+    const r = await client(srv.base).get('/api/me');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.user, null);
+    assert.equal(r.json.allowSignup, true);
+  });
+
+  test('register validates email and password', async () => {
+    const c = client(srv.base);
+    const cases = [
+      [{ email: 'not-an-email', password: 'long enough' }, /valid email/],
+      [{ email: 'a b@example.com', password: 'long enough' }, /valid email/],
+      [{ password: 'long enough' }, /valid email/],
+      [{ email: 'ok@example.com', password: 'short' }, /at least 8/],
+      [{ email: 'ok@example.com', password: 'x'.repeat(201) }, /too long/],
+      [{ email: 'ok@example.com' }, /at least 8/],
+    ];
+    for (const [body, msg] of cases) {
+      const r = await c.post('/api/register', body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.match(r.json.error, msg);
+    }
+  });
+
+  test('register signs you in with a secure-by-default session cookie', async () => {
+    const c = client(srv.base);
+    const r = await c.post('/api/register', { email: 'maria@example.com', password: 'correct horse' });
+    assert.equal(r.status, 201);
+    assert.equal(r.json.user.email, 'maria@example.com');
+    assert.equal(r.json.user.emailVerified, false);
+    const cookie = r.headers.get('set-cookie');
+    assert.match(cookie, /sid=[0-9a-f]{64}/);
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Lax/);
+    assert.equal((await c.get('/api/me')).json.user.email, 'maria@example.com');
+  });
+
+  test('email addresses are unique regardless of case', async () => {
+    await client(srv.base).post('/api/register', { email: 'Javier@Example.com', password: 'correct horse' });
+    const r = await client(srv.base).post('/api/register', { email: 'javier@example.com', password: 'correct horse' });
+    assert.equal(r.status, 409);
+    assert.match(r.json.error, /already an account/);
+  });
+
+  test('passwords are not stored in plain text', async () => {
+    await client(srv.base).post('/api/register', { email: 'plain@example.com', password: 'correct horse' });
+    const row = await srv.db.get('SELECT pass_hash, salt FROM users WHERE email = ?', ['plain@example.com']);
+    assert.notEqual(row.pass_hash, 'correct horse');
+    assert.match(row.pass_hash, /^[0-9a-f]{128}$/);
+    assert.ok(row.salt.length >= 32);
+  });
+
+  test('login works with the right password, any letter case', async () => {
+    await client(srv.base).post('/api/register', { email: 'Lucia@example.com', password: 'correct horse' });
+    const c = client(srv.base);
+    const r = await c.post('/api/login', { email: ' lucia@EXAMPLE.com ', password: 'correct horse' });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.user.email, 'Lucia@example.com');
+    assert.equal((await c.get('/api/plan')).status, 200);
+  });
+
+  test('login works before the email is confirmed', async () => {
+    await client(srv.base).post('/api/register', { email: 'early@example.com', password: 'correct horse' });
+    assert.equal((await client(srv.base).post('/api/login', { email: 'early@example.com', password: 'correct horse' })).status, 200);
+  });
+
+  test('wrong password and unknown email get the same answer', async () => {
+    await client(srv.base).post('/api/register', { email: 'pablo@example.com', password: 'correct horse' });
+    const a = await client(srv.base).post('/api/login', { email: 'pablo@example.com', password: 'wrong horse' });
+    const b = await client(srv.base).post('/api/login', { email: 'nobody@example.com', password: 'wrong horse' });
+    assert.equal(a.status, 401);
+    assert.equal(b.status, 401);
+    assert.equal(a.json.error, b.json.error);
+  });
+
+  test('logout ends the session on the server, not just in the browser', async () => {
+    const c = await signedIn(srv.base);
+    const stolen = c.cookie;
+    assert.equal((await c.post('/api/logout', {})).status, 200);
+    assert.equal(c.cookie, '');
+    const r = await fetch(srv.base + '/api/plan', { headers: { cookie: stolen } });
+    assert.equal(r.status, 401);
+  });
+
+  test('expired sessions are rejected', async () => {
+    const c = await signedIn(srv.base);
+    await srv.db.run('UPDATE sessions SET expires_at = 0 WHERE user_id = ?', [c.user.id]);
+    assert.equal((await c.get('/api/plan')).status, 401);
+  });
+
+  test('malformed session cookies are treated as signed out', async () => {
+    const r = await fetch(srv.base + '/api/plan', { headers: { cookie: "sid=' OR 1=1 --" } });
+    assert.equal(r.status, 401);
+  });
+});
+
+describe('request handling', () => {
+  test('protected endpoints need a session', async () => {
+    const c = client(srv.base);
+    for (const [m, u] of [['GET', '/api/plan'], ['PUT', '/api/plan'], ['GET', '/api/exercises'], ['POST', '/api/exercises'], ['DELETE', '/api/exercises/tempo-run']]) {
+      const r = await c.request(m, u, m === 'GET' ? {} : { body: {} });
+      assert.equal(r.status, 401, `${m} ${u}`);
+    }
+  });
+
+  test('only JSON bodies are accepted (blocks cross-site form posts)', async () => {
+    const r = await client(srv.base).request('POST', '/api/login', {
+      raw: 'email=a&password=b', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    assert.equal(r.status, 415);
+  });
+
+  test('invalid JSON is a 400', async () => {
+    const r = await client(srv.base).request('POST', '/api/login', { raw: '{nope', headers: { 'content-type': 'application/json' } });
+    assert.equal(r.status, 400);
+  });
+
+  test('oversized bodies are refused', async () => {
+    const c = await signedIn(srv.base);
+    const r = await c.put('/api/plan', { data: { notes: 'x'.repeat(700_000) } });
+    assert.equal(r.status, 413);
+  });
+
+  test('unknown API routes are 404 and errors are JSON', async () => {
+    const r = await client(srv.base).get('/api/nope');
+    assert.equal(r.status, 404);
+    assert.equal(r.headers.get('content-type'), 'application/json; charset=utf-8');
+  });
+});
+
+describe('plans', () => {
+  test('a new user has no saved plan', async () => {
+    const c = await signedIn(srv.base);
+    assert.deepEqual((await c.get('/api/plan')).json, { data: null });
+  });
+
+  test('a saved plan comes back exactly', async () => {
+    const c = await signedIn(srv.base);
+    const data = { settings: { units: 'mi', baseVol: 20 }, races: [{ id: 'a', name: 'Berlín', date: '2027-09-26', dist: 'Marathon', priority: 'A' }], weeks: { 3: { notes: 'sore calf' } } };
+    const put = await c.put('/api/plan', { data });
+    assert.equal(put.status, 200);
+    const got = await c.get('/api/plan');
+    assert.deepEqual(got.json.data, data);
+    assert.equal(got.json.updatedAt, put.json.updatedAt);
+  });
+
+  test('saving again replaces the plan', async () => {
+    const c = await signedIn(srv.base);
+    await c.put('/api/plan', { data: { v: 1 } });
+    await c.put('/api/plan', { data: { v: 2 } });
+    assert.deepEqual((await c.get('/api/plan')).json.data, { v: 2 });
+  });
+
+  test('plan data must be an object', async () => {
+    const c = await signedIn(srv.base);
+    for (const data of [undefined, null, [], 'x', 5]) {
+      assert.equal((await c.put('/api/plan', { data })).status, 400, JSON.stringify(data));
+    }
+  });
+
+  test('users only ever see their own plan', async () => {
+    const a = await signedIn(srv.base);
+    const b = await signedIn(srv.base);
+    await a.put('/api/plan', { data: { owner: 'a' } });
+    assert.equal((await b.get('/api/plan')).json.data, null);
+    await b.put('/api/plan', { data: { owner: 'b' } });
+    assert.deepEqual((await a.get('/api/plan')).json.data, { owner: 'a' });
+  });
+});
+
+describe('workout library', () => {
+  test('lists every built-in workout with its details', async () => {
+    const c = await signedIn(srv.base);
+    const r = await c.get('/api/exercises');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.exercises.length, SEED.length);
+    assert.ok(r.json.categories.includes('workout'));
+    const tempo = r.json.exercises.find((e) => e.slug === 'tempo-run');
+    assert.equal(tempo.custom, false);
+    assert.ok(Array.isArray(tempo.steps) && tempo.steps.length > 0);
+    assert.ok(Array.isArray(tempo.tips));
+  });
+
+  test('every built-in workout is complete and uses a known category', async () => {
+    const c = await signedIn(srv.base);
+    const { exercises, categories } = (await c.get('/api/exercises')).json;
+    const slugs = new Set();
+    for (const e of exercises) {
+      assert.ok(!slugs.has(e.slug), `duplicate slug ${e.slug}`);
+      slugs.add(e.slug);
+      assert.ok(categories.includes(e.category), e.slug);
+      assert.ok(e.name && e.summary && e.purpose && e.effort, `${e.slug} has empty fields`);
+      assert.ok(e.steps.length > 0, `${e.slug} has no steps`);
+    }
+  });
+
+  test('fetches one workout, 404 for unknown', async () => {
+    const c = await signedIn(srv.base);
+    assert.equal((await c.get('/api/exercises/long-run')).json.exercise.name, 'Long run');
+    assert.equal((await c.get('/api/exercises/no-such-thing')).status, 404);
+  });
+
+  test('creates a custom workout', async () => {
+    const c = await signedIn(srv.base);
+    const r = await c.post('/api/exercises', newWorkout({ name: '  Cuestas de Montjuïc  ' }));
+    assert.equal(r.status, 201);
+    const e = r.json.exercise;
+    assert.equal(e.name, 'Cuestas de Montjuïc');
+    assert.equal(e.custom, true);
+    assert.match(e.slug, new RegExp(`^u${c.user.id}-cuestas-de-montjuic-[0-9a-f]{6}$`));
+    assert.deepEqual(e.steps, ['Warm up', '6 × 90 s uphill', 'Cool down']);
+    const list = (await c.get('/api/exercises')).json.exercises;
+    assert.equal(list.length, SEED.length + 1);
+    assert.equal(list.at(-1).slug, e.slug, 'custom workouts are listed after built-ins');
+  });
+
+  test('a name with no usable characters still gets a slug', async () => {
+    const c = await signedIn(srv.base);
+    const r = await c.post('/api/exercises', newWorkout({ name: '🏃🏃' }));
+    assert.equal(r.status, 201);
+    assert.match(r.json.exercise.slug, /-workout-/);
+  });
+
+  test('two workouts with the same name get different slugs', async () => {
+    const c = await signedIn(srv.base);
+    const a = await c.post('/api/exercises', newWorkout());
+    const b = await c.post('/api/exercises', newWorkout());
+    assert.notEqual(a.json.exercise.slug, b.json.exercise.slug);
+  });
+
+  test('validates workout input', async () => {
+    const c = await signedIn(srv.base);
+    const cases = [
+      [{ name: '' }, /Name is required/],
+      [{ name: 'x'.repeat(81) }, /80 characters/],
+      [{ category: 'yoga' }, /Unknown category/],
+      [{ category: undefined }, /Category is required/],
+      [{ summary: 'x'.repeat(241) }, /Summary/],
+      [{ steps: 'not a list' }, /must be a list/],
+      [{ steps: Array(21).fill('step') }, /at most 20/],
+      [{ tips: ['x'.repeat(401)] }, /Tips/],
+    ];
+    for (const [over, msg] of cases) {
+      const r = await c.post('/api/exercises', newWorkout(over));
+      assert.equal(r.status, 400, JSON.stringify(over));
+      assert.match(r.json.error, msg);
+    }
+  });
+
+  test('blank steps and tips are dropped; missing lists become empty', async () => {
+    const c = await signedIn(srv.base);
+    const r = await c.post('/api/exercises', { name: 'Bare', category: 'easy', steps: ['a', '  ', ''] });
+    assert.deepEqual(r.json.exercise.steps, ['a']);
+    assert.deepEqual(r.json.exercise.tips, []);
+  });
+
+  test('edits and deletes your own workout', async () => {
+    const c = await signedIn(srv.base);
+    const { slug } = (await c.post('/api/exercises', newWorkout())).json.exercise;
+    const ed = await c.put('/api/exercises/' + slug, newWorkout({ name: 'Hill repeats v2', category: 'strength' }));
+    assert.equal(ed.status, 200);
+    assert.equal(ed.json.exercise.name, 'Hill repeats v2');
+    assert.equal(ed.json.exercise.category, 'strength');
+    assert.equal(ed.json.exercise.slug, slug, 'slug stays stable so plans keep pointing at it');
+    assert.equal((await c.del('/api/exercises/' + slug)).status, 200);
+    assert.equal((await c.get('/api/exercises/' + slug)).status, 404);
+  });
+
+  test('edits are validated too', async () => {
+    const c = await signedIn(srv.base);
+    const { slug } = (await c.post('/api/exercises', newWorkout())).json.exercise;
+    assert.equal((await c.put('/api/exercises/' + slug, newWorkout({ category: 'nap' }))).status, 400);
+  });
+
+  test('built-in workouts can’t be edited or deleted', async () => {
+    const c = await signedIn(srv.base);
+    assert.equal((await c.put('/api/exercises/tempo-run', newWorkout())).status, 404);
+    assert.equal((await c.del('/api/exercises/tempo-run')).status, 404);
+    assert.equal((await c.get('/api/exercises/tempo-run')).json.exercise.name, 'Tempo run');
+  });
+
+  test('other users can’t see, edit or delete your workouts', async () => {
+    const a = await signedIn(srv.base);
+    const b = await signedIn(srv.base);
+    const { slug } = (await a.post('/api/exercises', newWorkout())).json.exercise;
+    assert.equal((await b.get('/api/exercises/' + slug)).status, 404);
+    assert.ok(!(await b.get('/api/exercises')).json.exercises.some((e) => e.slug === slug));
+    assert.equal((await b.put('/api/exercises/' + slug, newWorkout({ name: 'hijacked' }))).status, 404);
+    assert.equal((await b.del('/api/exercises/' + slug)).status, 404);
+    assert.equal((await a.get('/api/exercises/' + slug)).json.exercise.name, 'Hill repeats');
+  });
+
+  test('deleting an account’s user row removes their workouts and plan', async () => {
+    const c = await signedIn(srv.base);
+    await c.post('/api/exercises', newWorkout());
+    await c.put('/api/plan', { data: { x: 1 } });
+    await srv.db.run('DELETE FROM users WHERE id = ?', [c.user.id]);
+    assert.equal((await srv.db.get('SELECT COUNT(*) AS n FROM exercises WHERE owner_id = ?', [c.user.id])).n, 0);
+    assert.equal((await srv.db.get('SELECT COUNT(*) AS n FROM plans WHERE user_id = ?', [c.user.id])).n, 0);
+  });
+});
+
+describe('health check', () => {
+  test('/healthz answers without signing in', async () => {
+    const r = await fetch(srv.base + '/healthz');
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true });
+  });
+});
+
+describe('static files and headers', () => {
+  test('serves the app with security headers', async () => {
+    const r = await fetch(srv.base + '/');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /text\/html/);
+    assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('x-frame-options'), 'DENY');
+    const html = await r.text();
+    assert.ok(html.indexOf('/plan.js') < html.indexOf('/app.js'), 'plan.js loads before app.js');
+  });
+
+  test('serves scripts and styles with the right types', async () => {
+    for (const [f, type] of [['/app.js', /javascript/], ['/plan.js', /javascript/], ['/styles.css', /text\/css/]]) {
+      const r = await fetch(srv.base + f);
+      assert.equal(r.status, 200, f);
+      assert.match(r.headers.get('content-type'), type, f);
+    }
+  });
+
+  test('unknown paths without an extension fall back to the app', async () => {
+    assert.equal((await fetch(srv.base + '/library')).status, 200);
+  });
+
+  test('missing files are 404', async () => {
+    assert.equal((await fetch(srv.base + '/nope.js')).status, 404);
+  });
+
+  test('can’t read files outside the public folder', async () => {
+    for (const p of ['/../server.js', '/%2e%2e/server.js', '/%2e%2e%2fserver.js', '/..%5cserver.js']) {
+      const r = await fetch(srv.base + p);
+      assert.ok(r.status === 403 || r.status === 404, `${p} → ${r.status}`);
+      assert.doesNotMatch(await r.text(), /createApp/, p);
+    }
+  });
+
+  test('non-GET requests to pages are refused', async () => {
+    assert.equal((await fetch(srv.base + '/', { method: 'POST' })).status, 405);
+  });
+});
+
+describe('configuration', () => {
+  test('sign-ups can be closed', async () => {
+    const s = await startServer({ allowSignup: false });
+    try {
+      assert.equal((await client(s.base).get('/api/me')).json.allowSignup, false);
+      const r = await client(s.base).post('/api/register', { email: 'someone@example.com', password: 'correct horse' });
+      assert.equal(r.status, 403);
+    } finally { await s.close(); }
+  });
+
+  test('sign-in attempts are rate limited', async () => {
+    const s = await startServer({ loginLimit: 3 });
+    try {
+      const c = client(s.base);
+      for (let i = 0; i < 3; i++) assert.equal((await c.post('/api/login', { email: 'x@example.com', password: 'y' })).status, 401);
+      assert.equal((await c.post('/api/login', { email: 'x@example.com', password: 'y' })).status, 429);
+    } finally { await s.close(); }
+  });
+
+  test('cookies are marked Secure when forced or behind an HTTPS proxy', async () => {
+    const forced = await startServer({ cookieSecure: true });
+    const auto = await startServer();
+    try {
+      const a = await client(forced.base).post('/api/register', { email: 'sec1@example.com', password: 'correct horse' });
+      assert.match(a.headers.get('set-cookie'), /; Secure/);
+      const b = await client(auto.base).post('/api/register', { email: 'sec2@example.com', password: 'correct horse' }, { headers: { 'x-forwarded-proto': 'https' } });
+      assert.match(b.headers.get('set-cookie'), /; Secure/);
+      const c = await client(auto.base).post('/api/register', { email: 'sec3@example.com', password: 'correct horse' });
+      assert.doesNotMatch(c.headers.get('set-cookie'), /Secure/);
+    } finally { await forced.close(); await auto.close(); }
+  });
+});
+
+describe('database setup', () => {
+  // Connection settings for a second connection to the same test database.
+  const reopen = (s) => ({ url: s.dbOptions.databaseUrl, schema: s.dbOptions.dbSchema, file: s.dbOptions.dbPath });
+
+  test('reopening the database doesn’t duplicate built-ins or touch custom workouts', async () => {
+    const s = await startServer();
+    try {
+      const c = await signedIn(s.base);
+      const { slug } = (await c.post('/api/exercises', newWorkout())).json.exercise;
+      await (await openDatabase(reopen(s))).close(); // simulates a restart, which re-runs the seed
+      const { n } = await s.db.get('SELECT COUNT(*) AS n FROM exercises WHERE owner_id IS NULL');
+      assert.equal(n, SEED.length);
+      assert.equal((await c.get('/api/exercises/' + slug)).json.exercise.name, 'Hill repeats');
+    } finally { await s.close(); }
+  });
+
+  test('restarting restores built-ins edited directly in the database', async () => {
+    const s = await startServer();
+    try {
+      await s.db.run("UPDATE exercises SET name = 'Changed' WHERE slug = 'tempo-run'");
+      await (await openDatabase(reopen(s))).close();
+      const c = await signedIn(s.base);
+      assert.equal((await c.get('/api/exercises/tempo-run')).json.exercise.name, 'Tempo run');
+    } finally { await s.close(); }
+  });
+});
+
+describe('PDF exports', () => {
+  const { pdfText, checkPdfStructure } = require('./helpers');
+  async function rawGet(c, url) {
+    const res = await fetch(srv.base + url, { headers: { cookie: c.cookie } });
+    return { status: res.status, headers: res.headers, buf: Buffer.from(await res.arrayBuffer()) };
+  }
+  const savedPlan = (over = {}) => ({
+    settings: { start: '2026-12-07', units: 'km', baseVol: 30, peakVol: 60, days: 5, longDay: 6 },
+    races: [{ id: 'r', name: 'Seville Marathon', date: '2027-02-21', dist: 'Marathon', priority: 'A' }],
+    weeks: {},
+    ...over,
+  });
+
+  test('exports need a session', async () => {
+    assert.equal((await client(srv.base).get('/api/export/plan.pdf')).status, 401);
+    assert.equal((await client(srv.base).get('/api/export/week/1.pdf')).status, 401);
+  });
+
+  test('explains that the plan must be saved first', async () => {
+    const c = await signedIn(srv.base);
+    const r = await c.get('/api/export/plan.pdf');
+    assert.equal(r.status, 404);
+    assert.match(r.json.error, /Save your plan/);
+  });
+
+  test('downloads the overall plan as a PDF attachment', async () => {
+    const c = await signedIn(srv.base);
+    await c.put('/api/plan', { data: savedPlan() });
+    const r = await rawGet(c, '/api/export/plan.pdf?locale=en-GB');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'application/pdf');
+    assert.equal(r.headers.get('content-disposition'), 'attachment; filename="training-plan.pdf"');
+    assert.equal(Number(r.headers.get('content-length')), r.buf.length);
+    checkPdfStructure(r.buf);
+    const text = pdfText(r.buf).join('\n');
+    assert.match(text, /Seville Marathon/);
+    assert.ok(!text.includes(c.user.email), 'PDFs are for sharing, so they leave out your email');
+  });
+
+  test('downloads a week with the user’s own workouts', async () => {
+    const c = await signedIn(srv.base);
+    const { slug } = (await c.post('/api/exercises', newWorkout({ name: 'Retiro park loops' }))).json.exercise;
+    await c.put('/api/plan', { data: savedPlan({ weeks: { 2: { swaps: { 1: slug }, notes: 'private note' } } }) });
+    const r = await rawGet(c, '/api/export/week/3.pdf');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-disposition'), 'attachment; filename="training-week-3.pdf"');
+    const text = pdfText(r.buf).join('\n');
+    assert.match(text, /Week 3/);
+    assert.match(text, /Retiro park loops/);
+    assert.match(text, /6 × 90 s uphill/);
+    assert.ok(!text.includes('private note'));
+    const withNotes = pdfText((await rawGet(c, '/api/export/week/3.pdf?notes=1')).buf).join('\n');
+    assert.match(withNotes, /private note/);
+  });
+
+  test('another user’s workout can’t be pulled into your PDF', async () => {
+    const a = await signedIn(srv.base);
+    const b = await signedIn(srv.base);
+    const { slug } = (await a.post('/api/exercises', newWorkout({ name: 'Secret session' }))).json.exercise;
+    await b.put('/api/plan', { data: savedPlan({ weeks: { 0: { swaps: { 1: slug } } } }) });
+    const text = pdfText((await rawGet(b, '/api/export/week/1.pdf')).buf).join('\n');
+    assert.ok(!text.includes('Secret session'));
+  });
+
+  test('first and last weeks work; others are 404', async () => {
+    const c = await signedIn(srv.base);
+    await c.put('/api/plan', { data: savedPlan() });
+    assert.equal((await rawGet(c, '/api/export/week/1.pdf')).status, 200);
+    assert.equal((await rawGet(c, '/api/export/week/52.pdf')).status, 200);
+    for (const w of ['0', '53', '999', 'x', '-1']) {
+      assert.equal((await c.get(`/api/export/week/${w}.pdf`)).status, 404, w);
+    }
+  });
+
+  test('an odd locale doesn’t break the export', async () => {
+    const c = await signedIn(srv.base);
+    await c.put('/api/plan', { data: savedPlan() });
+    const r = await rawGet(c, '/api/export/week/1.pdf?locale=%3Cscript%3E');
+    assert.equal(r.status, 200);
+    assert.match(pdfText(r.buf).join('\n'), /Monday/);
+  });
+});

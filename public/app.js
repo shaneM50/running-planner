@@ -1,0 +1,777 @@
+(function () {
+'use strict';
+
+/* ---------- shared plan logic (plan.js) ---------- */
+const P = window.Planner;
+const { DAY, N, DN, DN_LONG, PH, CAT_NAMES, DIST, iso, parse, addDays, monday, r1, uid, mod7, normalize } = P;
+const defaults = () => P.defaults();
+
+/* ---------- utilities ---------- */
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (d, o) => d.toLocaleDateString(undefined, o || { day: 'numeric', month: 'short' });
+
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* empty body */ }
+  if (!res.ok) {
+    const err = new Error((data && data.error) || 'Request failed (' + res.status + ')');
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/* ---------- state ---------- */
+let state = defaults(), PLAN = [], selected = 0;
+let me = null, EX = {}, EXLIST = [], CATS = Object.keys(CAT_NAMES);
+const exName = (slug, fallback) => (EX[slug] && EX[slug].name) || fallback || 'Workout';
+
+function genPlan() { PLAN = P.genPlan(state); }
+function sessions(wk) { return P.sessions(wk, { state, plan: PLAN, exercises: EX }); }
+
+/* ---------- plan rendering ---------- */
+const U = () => state.settings.units;
+function niceStep(m) { const raw = m / 4, p = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / p; return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p; }
+function actual(i) { const w = state.weeks[i]; return w && w.actual != null && w.actual !== '' ? +w.actual : null; }
+function todayIdx() { return Math.floor((monday(new Date()) - monday(parse(state.settings.start))) / DAY / 7); }
+function wkData(i) { if (!state.weeks[i]) state.weeks[i] = {}; return state.weeks[i]; }
+
+function renderChart() {
+  const X0 = 34, BW = 20, base = 200, top = 34;
+  const maxV = Math.max(10, ...PLAN.map((w) => Math.max(w.vol, actual(w.i) || 0))) * 1.1;
+  const y = (v) => base - v / maxV * (base - top);
+  let s = '';
+  const step = niceStep(maxV);
+  for (let v = step; v < maxV; v += step) s += `<line class="grid" x1="${X0 - 4}" x2="1074" y1="${y(v)}" y2="${y(v)}"/><text class="gl" x="0" y="${y(v) + 3}">${v}</text>`;
+  s += `<line class="grid" x1="${X0 - 4}" x2="1074" y1="${base}" y2="${base}"/>`;
+  s += `<text class="gl" x="0" y="${top - 14}">${U()}/week</text>`;
+  let lastM = -1, lastX = -99;
+  PLAN.forEach((w) => {
+    const x = X0 + w.i * BW + 3, h = Math.max(1, base - y(w.vol));
+    s += `<rect x="${x}" y="${base - h}" width="14" height="${h}" rx="2" fill="var(--${w.phase})" opacity="${w.cutback ? 0.55 : 1}"/>`;
+    const a = actual(w.i);
+    if (a != null && a > 0) { const ah = base - y(a); s += `<rect x="${x + 5}" y="${base - ah}" width="4" height="${ah}" rx="1" fill="var(--ink)"/>`; }
+    if (w.races.length) {
+      const r = w.races[0], cy = base - h - 9;
+      s += `<circle cx="${x + 7}" cy="${cy}" r="4" fill="var(--race)"/>`;
+      if (r.priority !== 'C') { const nm = r.name || r.dist; s += `<text class="rl" x="${x + 7}" y="${cy - 8}" text-anchor="middle">${esc(nm.length > 16 ? nm.slice(0, 15) + '…' : nm)}</text>`; }
+    }
+    const m = w.start.getMonth();
+    if (m !== lastM) { if (x - lastX > 36) { s += `<text class="ml" x="${x}" y="${base + 18}">${esc(fmt(w.start, { month: 'short' }))}</text>`; lastX = x; } lastM = m; }
+    if (w.i === selected) s += `<rect class="sel" x="${x - 2.5}" y="${base - h - 2.5}" width="19" height="${h + 5}" rx="3"/>`;
+  });
+  const t = todayIdx();
+  if (t >= 0 && t < N) { const tx = X0 + t * BW + 10; s += `<line class="today" x1="${tx}" x2="${tx}" y1="${top - 6}" y2="${base + 24}"/><text class="tl" x="${tx + 4}" y="${base + 36}">Today</text>`; }
+  PLAN.forEach((w) => {
+    const lbl = `Week ${w.i + 1}, ${fmt(w.start)}: ${PH[w.phase].name}, ${w.vol} ${U()}${w.races.length ? ', race: ' + (w.races[0].name || w.races[0].dist) : ''}`;
+    s += `<rect class="hit" data-w="${w.i}" x="${X0 + w.i * BW}" y="0" width="${BW}" height="250" tabindex="0" role="button" aria-label="${esc(lbl)}" aria-pressed="${w.i === selected}"><title>${esc(lbl)}</title></rect>`;
+  });
+  $('#chart').innerHTML = s;
+  keepSelectedInView();
+}
+function keepSelectedInView() {
+  const strip = $('.strip'), svg = $('#chart');
+  if (!strip || strip.scrollWidth <= strip.clientWidth + 1) return;
+  const scale = svg.getBoundingClientRect().width / 1074;
+  const x = svg.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft + (34 + selected * 20 + 10) * scale;
+  if (x < strip.scrollLeft + 40 || x > strip.scrollLeft + strip.clientWidth - 40) {
+    strip.scrollLeft = Math.max(0, x - strip.clientWidth / 2);
+  }
+}
+
+function renderLegend() {
+  $('#legend').innerHTML = ['base', 'build', 'peak', 'taper', 'race', 'recovery'].map((p) => `<span><i style="background:var(--${p})"></i>${PH[p].name}</span>`).join('')
+    + `<span><i style="background:var(--base);opacity:.55"></i>Easier week</span><span><i class="act"></i>What you ran</span>`;
+}
+
+function renderSummary() {
+  const total = PLAN.reduce((s, w) => s + w.vol, 0);
+  const done = PLAN.reduce((s, w) => s + (actual(w.i) || 0), 0);
+  const pk = PLAN.reduce((a, w) => (w.vol > a.vol ? w : a), PLAN[0]);
+  const t = Math.max(0, todayIdx());
+  const today0 = new Date(new Date().toDateString());
+  const nx = PLAN.slice(t).flatMap((w) => w.races).find((r) => r.d >= today0);
+  const n = state.races.length;
+  let txt = `52 weeks from ${esc(fmt(PLAN[0].start, { day: 'numeric', month: 'long', year: 'numeric' }))}, ${n} race${n === 1 ? '' : 's'}, <strong>${total.toLocaleString()} ${U()}</strong> planned`;
+  if (done > 0) txt += ` and ${Math.round(done).toLocaleString()} ${U()} logged so far`;
+  txt += `. Biggest week: ${pk.vol} ${U()} in week ${pk.i + 1}.`;
+  if (nx) { const wks = Math.round((nx.d - new Date()) / DAY / 7); txt += ` Next up: <strong>${esc(nx.name || nx.dist)}</strong> ${wks <= 0 ? 'this week' : 'in ' + wks + ' week' + (wks === 1 ? '' : 's')}.`; }
+  else if (!n) txt += ' Add a goal race to shape the year around it.';
+  $('#summary').innerHTML = txt;
+}
+
+function ovNote(w, d) {
+  return d.override != null && d.override !== ''
+    ? `Suggested: ${w.auto} ${U()} <button class="link" id="resetOv">Use suggested</button>`
+    : 'Suggested from your setup';
+}
+
+function renderWeek() {
+  const w = PLAN[selected], d = state.weeks[w.i] || {}, end = addDays(w.start, 6);
+  const o = d.override != null && d.override !== '';
+  const racesTxt = w.races.map((r) => `${esc(r.name || r.dist)} (${esc(r.dist)}, ${r.priority} race) on ${esc(fmt(r.d, { weekday: 'long', day: 'numeric', month: 'short' }))}`).join('; ');
+  $('#week').innerHTML = `
+    <div class="wkhead">
+      <div>
+        <h2>Week ${w.i + 1}: ${esc(fmt(w.start))} to ${esc(fmt(end))}</h2>
+        <span class="phasetag" style="background:var(--${w.phase})">${PH[w.phase].name}${w.cutback ? ', easier week' : ''}</span>
+      </div>
+      <div class="nav">
+        <button id="exportWeek">Export week PDF</button>
+        <button class="icon" data-nav="-1" aria-label="Previous week" ${w.i === 0 ? 'disabled' : ''}>‹</button>
+        <button class="icon" data-nav="1" aria-label="Next week" ${w.i === N - 1 ? 'disabled' : ''}>›</button>
+      </div>
+    </div>
+    <p class="wkdesc">${racesTxt ? racesTxt + '. ' : ''}${PH[w.phase].desc}${w.cutback ? ' Volume drops this week so the hard weeks around it pay off.' : ''}</p>
+    <div class="volrow">
+      <label class="f">Planned (${U()})<input class="w-num" type="number" min="0" max="400" step="1" id="ov" value="${o ? esc(d.override) : ''}" placeholder="${w.auto}"></label>
+      <label class="f">Actually ran (${U()})<input class="w-num" type="number" min="0" max="400" step="0.5" id="act" value="${d.actual != null ? esc(d.actual) : ''}" placeholder="—"></label>
+      <span class="small muted" id="ovnote">${ovNote(w, d)}</span>
+    </div>
+    <ul class="days" id="days"></ul>
+    <h3>Notes</h3>
+    <textarea id="notes" placeholder="How did the week feel? Niggles, sleep, conditions…">${esc(d.notes || '')}</textarea>`;
+  renderDays();
+}
+
+function renderDays() {
+  const w = PLAN[selected], d = state.weeks[w.i] || {}, ticks = d.ticks || [];
+  const ss = sessions(w);
+  $('#days').innerHTML = ss.map((x, k) => {
+    const cat = EX[x.slug] ? EX[x.slug].category : 'easy';
+    const cls = cat === 'rest' ? 'rest' : cat === 'race' ? 'racex' : (cat === 'workout' || cat === 'long') ? 'q' : '';
+    const label = x.slug === 'race-day' ? 'Race: ' + x.note : exName(x.slug);
+    return `<li>
+      ${cat === 'rest' ? '<span></span>' : `<input type="checkbox" data-tick="${k}" ${ticks[k] ? 'checked' : ''} aria-label="Mark ${DN_LONG[k]} done">`}
+      <span><span class="dn">${DN[k]}</span><br><span class="dd">${esc(fmt(addDays(w.start, k)))}</span></span>
+      <span class="ds ${cls}"><button class="exlink" data-day="${k}">${esc(label)}</button>${x.swapped ? ' <span class="swapped">swapped</span>' : ''}</span>
+      <span class="dist">${x.dist ? x.dist + ' <span class="small muted">' + U() + '</span>' : ''}</span>
+    </li>`;
+  }).join('');
+}
+
+function renderRaces() {
+  const box = $('#races');
+  if (!state.races.length) { box.innerHTML = '<div class="empty">No races yet. Add your goal race and the year arranges itself around it.</div>'; return; }
+  const sorted = state.races.slice().sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
+  const start = monday(parse(state.settings.start)), endD = addDays(start, N * 7);
+  box.innerHTML = sorted.map((r) => {
+    const d = parse(r.date), out = d && (d < start || d >= endD);
+    return `<div class="race ${r.priority}" data-id="${esc(r.id)}">
+      <label class="f">Name<input type="text" data-k="name" value="${esc(r.name)}" placeholder="Race name"></label>
+      <div class="r3">
+        <label class="f">Date<input type="date" data-k="date" value="${esc(r.date)}"></label>
+        <label class="f">Distance<select data-k="dist">${Object.keys(DIST).map((k) => `<option ${k === r.dist ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <label class="f">Priority<select data-k="priority">${['A', 'B', 'C'].map((k) => `<option ${k === r.priority ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      </div>
+      <div class="rfoot"><span>${out ? 'Outside this plan’s 52 weeks' : d ? 'Week ' + (Math.floor((d - start) / DAY / 7) + 1) : 'Pick a date'}</span><button class="link" data-del="${esc(r.id)}">Remove</button></div>
+    </div>`;
+  }).join('');
+}
+
+function renderSettings() {
+  const st = state.settings;
+  document.querySelectorAll('[data-s]').forEach((el) => { el.value = st[el.dataset.s]; });
+  document.querySelectorAll('.u').forEach((el) => { el.textContent = st.units; });
+}
+
+function refresh(opts) {
+  genPlan();
+  selected = Math.min(N - 1, Math.max(0, selected));
+  renderChart(); renderSummary();
+  if (opts && opts.week) renderWeek();
+  if (opts && opts.days) renderDays();
+}
+function renderPlan() { renderSettings(); renderRaces(); renderLegend(); refresh({ week: true }); }
+function clampToday() { genPlan(); return Math.min(N - 1, Math.max(0, todayIdx())); }
+
+/* ---------- saving ---------- */
+let saveT = null, saving = Promise.resolve();
+const status = (t) => { $('#status').textContent = t; };
+/** Send the current plan to the server now. Resolves true if it saved. */
+function saveNow() {
+  clearTimeout(saveT); saveT = null;
+  const snapshot = JSON.parse(JSON.stringify(state));
+  saving = saving.then(async () => {
+    try { await api('/api/plan', { method: 'PUT', body: { data: snapshot } }); status('Saved'); return true; }
+    catch (e) {
+      if (e.status === 401) { signedOut(); return false; }
+      status('Couldn’t save: ' + e.message + '. Your next change will try again.');
+      return false;
+    }
+  });
+  return saving;
+}
+function save() {
+  clearTimeout(saveT);
+  status('Saving…');
+  saveT = setTimeout(saveNow, 700);
+}
+
+/* ---------- PDF export ---------- */
+let exportJob = 0, exportFile = null;
+function openExport(kind) {
+  const week = selected;
+  const isWeek = kind === 'week';
+  openModal(`
+    <div class="mhead"><h2 id="modalTitle">${isWeek ? `Export week ${week + 1}` : 'Export the plan'}</h2><button class="icon" data-close aria-label="Close">✕</button></div>
+    <p class="exdesc">${isWeek
+      ? 'A PDF of this week’s day-by-day sessions, with full instructions for each workout.'
+      : 'A PDF of your races, a chart of the year and a week-by-week table of phases and mileage. Workout details aren’t included, so it’s easy to share.'}</p>
+    ${isWeek ? '<label class="check"><input type="checkbox" id="exNotes"> Include my notes for this week</label>' : ''}
+    <p class="exstatus" id="exStatus" role="status"></p>
+    <div class="mfoot">
+      <button data-close>Cancel</button>
+      <button id="exShare" hidden>Share</button>
+      <button class="primary" id="exDownload" disabled>Download PDF</button>
+    </div>`);
+  modal.dataset.export = kind;
+  modal.dataset.week = week;
+  prepareExport();
+}
+
+async function prepareExport() {
+  const job = ++exportJob;
+  const kind = modal.dataset.export, week = +modal.dataset.week;
+  const notes = $('#exNotes') && $('#exNotes').checked;
+  const dl = $('#exDownload'), share = $('#exShare'), st = $('#exStatus');
+  exportFile = null; dl.disabled = true; share.hidden = true;
+  st.textContent = 'Preparing your PDF…';
+  // Export reads the saved plan, so save any pending changes first.
+  if (!(await saveNow())) { if (job === exportJob) st.textContent = 'Your latest changes couldn’t be saved, so the PDF can’t be made yet. Try again in a moment.'; return; }
+  const params = new URLSearchParams({ locale: navigator.language || 'en-GB' });
+  if (notes) params.set('notes', '1');
+  const url = (kind === 'week' ? `/api/export/week/${week + 1}.pdf` : '/api/export/plan.pdf') + '?' + params;
+  const name = kind === 'week' ? `training-week-${week + 1}.pdf` : 'training-plan.pdf';
+  try {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) {
+      let msg = 'Request failed (' + res.status + ')';
+      try { msg = (await res.json()).error || msg; } catch (e) { /* not JSON */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    if (job !== exportJob || !modal.open) return;
+    exportFile = new File([blob], name, { type: 'application/pdf' });
+    dl.disabled = false;
+    share.hidden = !(navigator.canShare && navigator.canShare({ files: [exportFile] }));
+    st.textContent = `Ready: ${name}, ${Math.max(1, Math.round(blob.size / 1024))} KB`;
+  } catch (e) {
+    if (job === exportJob) st.textContent = 'Couldn’t make the PDF: ' + e.message;
+  }
+}
+
+function downloadExport() {
+  if (!exportFile) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(exportFile);
+  a.download = exportFile.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+  $('#exStatus').textContent = 'Downloaded ' + exportFile.name;
+}
+
+async function shareExport() {
+  if (!exportFile) return;
+  try {
+    await navigator.share({ files: [exportFile], title: exportFile.name });
+    $('#exStatus').textContent = 'Shared';
+  } catch (e) {
+    if (e.name !== 'AbortError') $('#exStatus').textContent = 'Couldn’t share: ' + e.message + '. Try downloading instead.';
+  }
+}
+
+/* ---------- workout library ---------- */
+async function loadExercises() {
+  const { exercises, categories } = await api('/api/exercises');
+  EXLIST = exercises; CATS = categories;
+  EX = Object.fromEntries(exercises.map((e) => [e.slug, e]));
+}
+
+function renderLibrary() {
+  const q = $('#exSearch').value.trim().toLowerCase(), cat = $('#exCat').value;
+  const list = EXLIST.filter((e) => (!cat || e.category === cat) &&
+    (!q || (e.name + ' ' + e.summary + ' ' + e.purpose).toLowerCase().includes(q)));
+  if (!list.length) {
+    $('#exList').innerHTML = `<div class="empty">No workouts match. <button class="link" id="clearFilters">Clear filters</button> or add a new one.</div>`;
+    return;
+  }
+  const groups = CATS.filter((c) => list.some((e) => e.category === c));
+  $('#exList').innerHTML = groups.map((c) => `
+    <h2 class="exgroup">${esc(CAT_NAMES[c] || c)}</h2>
+    <div class="excards">${list.filter((e) => e.category === c).map((e) => `
+      <button class="excard" data-ex="${esc(e.slug)}">
+        <span class="exname">${esc(e.name)}${e.custom ? ' <span class="mine">yours</span>' : ''}</span>
+        <span class="exsum">${esc(e.summary)}</span>
+      </button>`).join('')}
+    </div>`).join('');
+}
+
+function exerciseHtml(e) {
+  const steps = e.steps.length ? `<h3>How to do it</h3><ol>${e.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : '';
+  const tips = e.tips.length ? `<h3>Tips</h3><ul>${e.tips.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : '';
+  return `
+    <span class="cattag cat-${esc(e.category)}">${esc(CAT_NAMES[e.category] || e.category)}</span>
+    ${e.summary ? `<p class="exlead">${esc(e.summary)}</p>` : ''}
+    ${e.purpose ? `<h3>Why</h3><p>${esc(e.purpose)}</p>` : ''}
+    ${steps}
+    ${e.effort ? `<h3>Effort</h3><p>${esc(e.effort)}</p>` : ''}
+    ${tips}`;
+}
+
+const modal = $('#modal');
+function openModal(html) { exportJob++; delete modal.dataset.export; $('#modalBody').innerHTML = html; if (!modal.open) modal.showModal(); }
+function closeModal() { if (modal.open) modal.close(); }
+modal.addEventListener('close', () => { exportJob++; exportFile = null; delete modal.dataset.export; });
+modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+function showExercise(slug, ctx) {
+  const e = EX[slug];
+  if (!e) return;
+  let dayBox = '';
+  if (ctx) {
+    const w = PLAN[ctx.week], day = sessions(w)[ctx.day];
+    const options = CATS.filter((c) => c !== 'race').map((c) => {
+      const items = EXLIST.filter((x) => x.category === c);
+      return items.length ? `<optgroup label="${esc(CAT_NAMES[c] || c)}">${items.map((x) => `<option value="${esc(x.slug)}" ${x.slug === day.slug ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : '';
+    }).join('');
+    dayBox = `<div class="daybox">
+      <p><strong>${DN_LONG[ctx.day]} ${esc(fmt(addDays(w.start, ctx.day)))}</strong>${day.dist ? `: ${day.dist} ${U()}` : ''}${day.swapped ? `. Planned: ${esc(exName(day.planned))}` : ''}</p>
+      ${slug === 'race-day' ? '' : `<label class="f">Do a different workout this day<select id="swapSel" data-week="${ctx.week}" data-day="${ctx.day}">${options}</select></label>
+      ${day.swapped ? `<button class="link" id="unswap" data-week="${ctx.week}" data-day="${ctx.day}">Go back to the planned workout</button>` : ''}`}
+    </div>`;
+  }
+  openModal(`
+    <div class="mhead"><h2 id="modalTitle">${esc(e.name)}</h2><button class="icon" data-close aria-label="Close">✕</button></div>
+    ${dayBox}
+    ${exerciseHtml(e)}
+    <div class="mfoot">
+      ${e.custom ? `<button data-edit="${esc(e.slug)}">Edit</button><button class="danger" data-delete="${esc(e.slug)}">Delete</button>` : `<button data-copy="${esc(e.slug)}">Copy and customise</button>`}
+      <button class="primary" data-close>Done</button>
+    </div>`);
+}
+
+function exerciseForm(e, mode) {
+  e = e || { name: '', category: 'workout', summary: '', purpose: '', steps: [], effort: '', tips: [] };
+  openModal(`
+    <form id="exForm" data-mode="${mode}" data-slug="${esc(e.slug || '')}" novalidate>
+      <div class="mhead"><h2 id="modalTitle">${mode === 'edit' ? 'Edit workout' : 'New workout'}</h2><button type="button" class="icon" data-close aria-label="Close">✕</button></div>
+      <div class="formgrid">
+        <label class="f">Name<input name="name" maxlength="80" required value="${esc(e.name)}"></label>
+        <label class="f">Type<select name="category">${CATS.map((c) => `<option value="${c}" ${c === e.category ? 'selected' : ''}>${esc(CAT_NAMES[c] || c)}</option>`).join('')}</select></label>
+        <label class="f">Summary<input name="summary" maxlength="240" value="${esc(e.summary)}" placeholder="One line shown in lists"></label>
+        <label class="f">Why do it<textarea name="purpose" maxlength="1500">${esc(e.purpose)}</textarea></label>
+        <label class="f">Steps, one per line<textarea name="steps" rows="5">${esc(e.steps.join('\n'))}</textarea></label>
+        <label class="f">Effort<input name="effort" maxlength="400" value="${esc(e.effort)}" placeholder="e.g. RPE 7, comfortably hard"></label>
+        <label class="f">Tips, one per line<textarea name="tips" rows="3">${esc(e.tips.join('\n'))}</textarea></label>
+      </div>
+      <p class="error" id="exError" role="alert"></p>
+      <div class="mfoot"><button type="button" data-close>Cancel</button><button class="primary" type="submit">${mode === 'edit' ? 'Save changes' : 'Add workout'}</button></div>
+    </form>`);
+  modal.querySelector('input[name="name"]').focus();
+}
+
+modal.addEventListener('click', async (ev) => {
+  const t = ev.target.closest('button'); if (!t) return;
+  if (t.hasAttribute('data-close')) return closeModal();
+  if (t.id === 'exDownload') return downloadExport();
+  if (t.id === 'exShare') return shareExport();
+  if (t.dataset.edit) return exerciseForm(EX[t.dataset.edit], 'edit');
+  if (t.dataset.copy) { const src = EX[t.dataset.copy]; return exerciseForm(Object.assign({}, src, { slug: '', name: src.name + ' (my version)' }), 'new'); }
+  if (t.dataset.delete) {
+    const slug = t.dataset.delete;
+    if (!t.dataset.confirm) { t.dataset.confirm = '1'; t.textContent = 'Delete for good?'; return; }
+    try {
+      await api('/api/exercises/' + slug, { method: 'DELETE' });
+      // Remove it from any day it was swapped into.
+      Object.values(state.weeks).forEach((w) => { if (w.swaps) for (const k in w.swaps) if (w.swaps[k] === slug) delete w.swaps[k]; });
+      await loadExercises(); renderLibrary(); refresh({ week: true }); save(); closeModal();
+    } catch (e) { t.textContent = e.message; }
+    return;
+  }
+  if (t.id === 'unswap') {
+    const d = wkData(+t.dataset.week); if (d.swaps) delete d.swaps[t.dataset.day];
+    refresh({ days: true }); save();
+    const day = sessions(PLAN[+t.dataset.week])[+t.dataset.day];
+    showExercise(day.slug, { week: +t.dataset.week, day: +t.dataset.day });
+  }
+});
+
+modal.addEventListener('change', (ev) => {
+  if (ev.target.id === 'exNotes') return prepareExport();
+  const el = ev.target; if (el.id !== 'swapSel') return;
+  const wi = +el.dataset.week, di = +el.dataset.day, d = wkData(wi);
+  d.swaps = d.swaps || {};
+  const planned = (() => { const tmp = d.swaps[di]; delete d.swaps[di]; const p = sessions(PLAN[wi])[di].slug; if (tmp) d.swaps[di] = tmp; return p; })();
+  if (el.value === planned) delete d.swaps[di]; else d.swaps[di] = el.value;
+  refresh({ days: true }); save();
+  showExercise(el.value, { week: wi, day: di });
+});
+
+modal.addEventListener('submit', async (ev) => {
+  if (ev.target.id !== 'exForm') return;
+  ev.preventDefault();
+  const f = ev.target, fd = new FormData(f), lines = (v) => String(v || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  const body = {
+    name: fd.get('name'), category: fd.get('category'), summary: fd.get('summary'),
+    purpose: fd.get('purpose'), steps: lines(fd.get('steps')), effort: fd.get('effort'), tips: lines(fd.get('tips')),
+  };
+  if (!String(body.name).trim()) { $('#exError').textContent = 'Give the workout a name.'; return; }
+  try {
+    const edit = f.dataset.mode === 'edit';
+    const { exercise } = await api(edit ? '/api/exercises/' + f.dataset.slug : '/api/exercises', { method: edit ? 'PUT' : 'POST', body });
+    await loadExercises(); renderLibrary(); if (PLAN.length) renderDays();
+    showExercise(exercise.slug);
+  } catch (e) { $('#exError').textContent = e.message; }
+});
+
+/* ---------- views & routing ---------- */
+const VIEWS = ['plan', 'library', 'account'];
+function route() {
+  const h = location.hash.slice(1);
+  const view = VIEWS.includes(h) ? h : 'plan';
+  VIEWS.forEach((v) => { $('#view-' + v).hidden = v !== view; });
+  document.querySelectorAll('[data-tab]').forEach((a) => a.setAttribute('aria-current', a.dataset.tab === view ? 'page' : 'false'));
+  if (view === 'library') renderLibrary();
+  if (view === 'account') renderAccount();
+}
+window.addEventListener('hashchange', () => { if (!handleLinkToken()) route(); });
+
+/* ---------- toast ---------- */
+let toastT = null;
+function toast(msg) {
+  let el = $('#toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 6000);
+}
+
+/* ---------- sign in screens ---------- */
+let authMode = 'login', allowSignup = true;
+const AUTH_PANELS = ['authForm', 'forgotForm', 'forgotSent', 'resetForm', 'resetBad'];
+function showAuthPanel(id) {
+  $('#app').hidden = true; $('#auth').hidden = false;
+  AUTH_PANELS.forEach((p) => { $('#' + p).hidden = p !== id; });
+  const first = $('#' + id).querySelector('input:not([hidden])');
+  if (first) first.focus();
+}
+function authNotice(msg, kind = 'ok') {
+  const n = $('#authNotice');
+  n.textContent = msg || ''; n.hidden = !msg; n.className = 'notice ' + kind;
+}
+function setAuthMode(m) {
+  authMode = m;
+  const f = $('#authForm'), login = m === 'login';
+  $('#authTitle').textContent = login ? 'Sign in' : 'Create an account';
+  $('#authSubmit').textContent = login ? 'Sign in' : 'Create account';
+  $('#pwHint').hidden = login;
+  $('#forgotRow').hidden = !login;
+  $('#authSwitchRow').innerHTML = !allowSignup ? '' : login
+    ? 'New here? <button type="button" class="link" id="authSwitch">Create an account</button>'
+    : 'Already have an account? <button type="button" class="link" id="authSwitch">Sign in</button>';
+  f.password.autocomplete = login ? 'current-password' : 'new-password';
+  $('#authError').textContent = '';
+}
+$('#authForm').addEventListener('click', (e) => {
+  if (e.target.id === 'authSwitch') setAuthMode(authMode === 'login' ? 'register' : 'login');
+  if (e.target.id === 'showForgot') {
+    $('#forgotForm').email.value = $('#authForm').email.value;
+    $('#forgotError').textContent = '';
+    authNotice('');
+    showAuthPanel('forgotForm');
+  }
+});
+$('#authForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  $('#authSubmit').disabled = true;
+  try {
+    const body = { email: f.email.value.trim(), password: f.password.value };
+    if (!body.email) { $('#authError').textContent = 'Enter your email address.'; return; }
+    const { user } = await api(authMode === 'login' ? '/api/login' : '/api/register', { method: 'POST', body });
+    f.password.value = '';
+    authNotice('');
+    await startApp(user);
+  } catch (err) { $('#authError').textContent = err.message; }
+  finally { $('#authSubmit').disabled = false; }
+});
+$('#auth').addEventListener('click', (e) => {
+  if (e.target.closest('[data-back]')) {
+    authNotice('');
+    if (me) { $('#auth').hidden = true; $('#app').hidden = false; route(); return; } // still signed in
+    setAuthMode('login'); showAuthPanel('authForm');
+  }
+});
+
+// Forgot password
+$('#forgotForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button[type=submit]');
+  const email = f.email.value.trim();
+  if (!email) { $('#forgotError').textContent = 'Enter your email address.'; return; }
+  btn.disabled = true;
+  try {
+    await api('/api/password/forgot', { method: 'POST', body: { email } });
+    $('#forgotTo').textContent = email;
+    showAuthPanel('forgotSent');
+  } catch (err) { $('#forgotError').textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+
+// Reset password from an emailed link
+let resetToken = null;
+$('#resetForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, err = $('#resetError'), btn = f.querySelector('button[type=submit]');
+  err.textContent = '';
+  if (f.password.value.length < 8) { err.textContent = 'Use at least 8 characters.'; return; }
+  if (f.password.value !== f.confirm.value) { err.textContent = 'The two passwords don’t match.'; return; }
+  btn.disabled = true;
+  try {
+    const { user } = await api('/api/password/reset', { method: 'POST', body: { token: resetToken, password: f.password.value } });
+    f.reset(); resetToken = null;
+    await startApp(user);
+    toast('Password changed. You’re signed in, and every other device has been signed out.');
+  } catch (e2) {
+    if (/expired|used/i.test(e2.message)) showAuthPanel('resetBad');
+    else err.textContent = e2.message;
+  } finally { btn.disabled = false; }
+});
+$('#resetAgain').addEventListener('click', () => { authNotice(''); $('#forgotError').textContent = ''; showAuthPanel('forgotForm'); });
+
+/**
+ * Links in emails look like /#reset=<token> or /#verify=<token>. Handle
+ * them, then remove the token from the address bar and history.
+ * Returns true if the hash was a link token.
+ */
+function handleLinkToken() {
+  const m = /^#(reset|verify)=([0-9a-f]{64})$/.exec(location.hash);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  const [, kind, token] = m;
+  if (kind === 'reset') {
+    resetToken = token;
+    authNotice('');
+    api('/api/password/reset/check', { method: 'POST', body: { token } })
+      .then((r) => showAuthPanel(r.valid ? 'resetForm' : 'resetBad'))
+      .catch(() => showAuthPanel('resetBad'));
+  } else {
+    api('/api/email/verify', { method: 'POST', body: { token } })
+      .then(async (r) => {
+        const msg = `Thanks, ${r.email} is confirmed.`;
+        if (me) { me = (await api('/api/me')).user; toast(msg); renderVerifyBar(); $('#who').textContent = me.email; if (location.hash === '#account') renderAccount(); }
+        else authNotice(msg);
+      })
+      .catch((e) => { if (me) toast(e.message); else authNotice(e.message, 'bad'); });
+  }
+  return true;
+}
+
+function signedOut() {
+  me = null;
+  setAuthMode('login');
+  showAuthPanel('authForm');
+}
+$('#logout').addEventListener('click', async () => {
+  try { await api('/api/logout', { method: 'POST', body: {} }); } catch (e) { /* ignore */ }
+  authNotice('');
+  signedOut();
+});
+
+/* ---------- account page ---------- */
+function renderVerifyBar() {
+  const show = !!me && !me.emailVerified && !me.pendingEmail;
+  $('#verifyBar').hidden = !show;
+  if (show) $('#verifyTo').textContent = me.email;
+}
+async function resendVerification() {
+  try {
+    const r = await api('/api/email/resend', { method: 'POST', body: {} });
+    toast(`Sent another link to ${r.email}.`);
+  } catch (err) { toast(err.message); }
+}
+$('#verifyResend').addEventListener('click', resendVerification);
+
+function renderAccount() {
+  if (!me) return;
+  $('#accName').textContent = me.email;
+  let html = `<p class="emailline">${me.emailVerified ? '<span class="badge okb">Confirmed</span>' : '<span class="badge waitb">Not confirmed yet</span>'} ${esc(me.email)}</p>`;
+  if (!me.emailVerified && !me.pendingEmail) {
+    html += '<p class="help">Click the link we sent to confirm it. <button class="link" id="resendEmail">Send the link again</button></p>';
+  }
+  if (me.pendingEmail) {
+    html += `<p class="emailline"><span class="badge waitb">Changing to</span> ${esc(me.pendingEmail)}</p>
+      <p class="help">Click the link we sent to that address to finish the change. <button class="link" id="resendEmail">Send the link again</button> <button class="link" id="cancelChange">Cancel the change</button></p>`;
+  }
+  $('#emailStatus').innerHTML = html;
+  $('#emailForm').email.value = '';
+  $('#emailError').textContent = '';
+  renderVerifyBar();
+}
+$('#emailStatus').addEventListener('click', async (e) => {
+  if (e.target.id === 'resendEmail') return resendVerification();
+  if (e.target.id === 'cancelChange') {
+    try { me = (await api('/api/email', { method: 'POST', body: { email: me.email } })).user; renderAccount(); toast('Email change cancelled.'); }
+    catch (err) { toast(err.message); }
+  }
+});
+$('#emailForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const v = e.target.email.value.trim();
+  if (!v) { $('#emailError').textContent = 'Enter the new email address.'; return; }
+  try {
+    me = (await api('/api/email', { method: 'POST', body: { email: v } })).user;
+    renderAccount();
+    if (me.pendingEmail) toast(`We’ve sent a link to ${me.pendingEmail}. Click it to finish the change.`);
+  } catch (err) { $('#emailError').textContent = err.message; }
+});
+$('#pwForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, err = $('#pwError');
+  err.textContent = ''; $('#pwOk').textContent = '';
+  if (f.password.value.length < 8) { err.textContent = 'Use at least 8 characters for the new password.'; return; }
+  if (f.password.value !== f.confirm.value) { err.textContent = 'The two new passwords don’t match.'; return; }
+  try {
+    await api('/api/password/change', { method: 'POST', body: { current: f.current.value, password: f.password.value } });
+    f.reset();
+    $('#pwOk').textContent = 'Password changed. Your other devices have been signed out.';
+  } catch (e2) {
+    if (e2.status === 401) return signedOut();
+    err.textContent = e2.message;
+  }
+});
+
+async function startApp(user) {
+  me = user;
+  $('#auth').hidden = true; $('#app').hidden = false;
+  $('#who').textContent = user.email;
+  $('#pwForm').email.value = user.email;
+  renderVerifyBar();
+  status('Loading your plan…');
+  try {
+    const [, plan] = await Promise.all([loadExercises(), api('/api/plan')]);
+    state = normalize(plan.data);
+    status(plan.data ? 'Saved' : 'This is a starting plan. Change anything and it saves to your account.');
+  } catch (e) {
+    if (e.status === 401) return signedOut();
+    status('Couldn’t load your plan: ' + e.message);
+  }
+  $('#exCat').innerHTML = '<option value="">All types</option>' + CATS.map((c) => `<option value="${c}">${esc(CAT_NAMES[c] || c)}</option>`).join('');
+  selected = clampToday();
+  renderPlan();
+  route();
+}
+
+/* ---------- plan events ---------- */
+$('#chart').addEventListener('click', (e) => { const t = e.target.closest('[data-w]'); if (t) { selected = +t.dataset.w; refresh({ week: true }); } });
+$('#chart').addEventListener('keydown', (e) => {
+  const t = e.target.closest('[data-w]'); if (!t) return;
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selected = +t.dataset.w; refresh({ week: true }); focusBar(); }
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); selected = Math.min(N - 1, Math.max(0, +t.dataset.w + (e.key === 'ArrowRight' ? 1 : -1))); refresh({ week: true }); focusBar(); }
+});
+function focusBar() { const b = document.querySelector(`[data-w="${selected}"]`); if (b) b.focus(); }
+
+$('#week').addEventListener('click', (e) => {
+  const n = e.target.closest('[data-nav]');
+  if (n) { selected += +n.dataset.nav; refresh({ week: true }); return; }
+  if (e.target.id === 'resetOv') { delete wkData(selected).override; refresh({ week: true }); save(); return; }
+  if (e.target.id === 'exportWeek') { openExport('week'); return; }
+  const ex = e.target.closest('[data-day]');
+  if (ex) { const k = +ex.dataset.day; showExercise(sessions(PLAN[selected])[k].slug, { week: selected, day: k }); }
+});
+$('#week').addEventListener('input', (e) => {
+  const el = e.target, d = wkData(selected);
+  if (el.id === 'ov') {
+    if (el.value === '') delete d.override; else d.override = Math.max(0, +el.value);
+    refresh({ days: true });
+    $('#ovnote').innerHTML = ovNote(PLAN[selected], d);
+    save();
+  } else if (el.id === 'act') {
+    delete d.autoActual;
+    if (el.value === '') delete d.actual; else d.actual = Math.max(0, +el.value);
+    refresh(); save();
+  } else if (el.id === 'notes') { d.notes = el.value; save(); }
+});
+$('#week').addEventListener('change', (e) => {
+  const el = e.target; if (el.dataset.tick == null) return;
+  const d = wkData(selected); d.ticks = d.ticks || []; d.ticks[+el.dataset.tick] = el.checked;
+  if (d.actual == null || d.autoActual) {
+    const ss = sessions(PLAN[selected]); const sum = ss.reduce((s, x, k) => s + (d.ticks[k] ? x.dist : 0), 0);
+    if (sum > 0) { d.actual = r1(sum); d.autoActual = true; } else { delete d.actual; delete d.autoActual; }
+    const a = $('#act'); if (a) a.value = d.actual != null ? d.actual : '';
+  }
+  refresh(); save();
+});
+
+$('#races').addEventListener('input', (e) => {
+  const el = e.target, box = el.closest('[data-id]'); if (!box || !el.dataset.k) return;
+  const r = state.races.find((x) => x.id === box.dataset.id); if (!r) return;
+  r[el.dataset.k] = el.value;
+  if (el.dataset.k === 'priority') box.className = 'race ' + el.value;
+  refresh({ week: true }); save();
+});
+$('#races').addEventListener('change', (e) => { if (e.target.dataset.k === 'date') renderRaces(); });
+$('#races').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  state.races = state.races.filter((r) => r.id !== b.dataset.del); renderRaces(); refresh({ week: true }); save();
+});
+$('#addRace').addEventListener('click', () => {
+  const start = monday(parse(state.settings.start));
+  state.races.push({ id: uid(), name: '', date: iso(addDays(start, 7 * 12 + 5)), dist: '10K', priority: 'B' });
+  renderRaces(); refresh({ week: true }); save();
+  const last = [...document.querySelectorAll('#races input[data-k="name"]')].find((i) => i.value === '');
+  if (last) last.focus();
+});
+
+document.querySelectorAll('[data-s]').forEach((el) => {
+  el.addEventListener('change', () => {
+    const k = el.dataset.s, st = state.settings;
+    if (k === 'start') { if (!parse(el.value)) { el.value = st.start; return; } st.start = el.value; state.weeks = {}; }
+    else if (k === 'units') {
+      if (el.value !== st.units) {
+        const f = el.value === 'mi' ? 0.621371 : 1.609344;
+        st.baseVol = Math.round(st.baseVol * f); st.peakVol = Math.round(st.peakVol * f);
+        Object.values(state.weeks).forEach((w) => { if (w.override != null) w.override = Math.round(w.override * f); if (w.actual != null) w.actual = r1(w.actual * f); });
+        st.units = el.value;
+      }
+    } else if (k === 'baseVol' || k === 'peakVol') { const v = +el.value; if (!(v > 0)) { el.value = st[k]; return; } st[k] = v; }
+    else st[k] = +el.value;
+    renderSettings(); renderRaces(); refresh({ week: true }); save();
+  });
+});
+
+$('#exportPlan').addEventListener('click', () => openExport('plan'));
+
+/* ---------- library events ---------- */
+$('#exSearch').addEventListener('input', renderLibrary);
+$('#exCat').addEventListener('change', renderLibrary);
+$('#exList').addEventListener('click', (e) => {
+  if (e.target.id === 'clearFilters') { $('#exSearch').value = ''; $('#exCat').value = ''; renderLibrary(); return; }
+  const c = e.target.closest('[data-ex]'); if (c) showExercise(c.dataset.ex);
+});
+$('#newEx').addEventListener('click', () => exerciseForm(null, 'new'));
+
+/* ---------- boot ---------- */
+(async function boot() {
+  let user = null;
+  try {
+    const r = await api('/api/me');
+    allowSignup = r.allowSignup;
+    user = r.user;
+  } catch (e) { /* fall through to sign in */ }
+  setAuthMode('login');
+  const isReset = /^#reset=/.test(location.hash);
+  if (user && !isReset) await startApp(user);
+  else if (!isReset) signedOut();
+  handleLinkToken();
+})();
+})();

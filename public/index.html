@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Training year</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<!-- Sign in, sign up, password recovery -->
+<main class="auth" id="auth" hidden>
+  <div class="authbox">
+    <h1>Your running year</h1>
+    <p class="lede">Plan a year of training around your races, with a workout library for every session.</p>
+    <p class="notice" id="authNotice" role="status" hidden></p>
+
+    <form id="authForm" class="panel" novalidate>
+      <h2 id="authTitle">Sign in</h2>
+      <label class="f">Email<input name="email" type="email" autocomplete="username" inputmode="email" required></label>
+      <label class="f">Password<input name="password" type="password" autocomplete="current-password" required>
+        <span class="hint" id="pwHint" hidden>At least 8 characters.</span></label>
+      <p class="error" id="authError" role="alert"></p>
+      <button class="primary" type="submit" id="authSubmit">Sign in</button>
+      <p class="small" id="forgotRow"><button type="button" class="link" id="showForgot">Forgot your password?</button></p>
+      <p class="small muted" id="authSwitchRow"></p>
+    </form>
+
+    <form id="forgotForm" class="panel" novalidate hidden>
+      <h2>Reset your password</h2>
+      <p class="muted small">Enter the email you sign in with and we’ll send you a link to choose a new password.</p>
+      <label class="f">Email<input name="email" type="email" autocomplete="username" inputmode="email" required></label>
+      <p class="error" id="forgotError" role="alert"></p>
+      <button class="primary" type="submit">Send reset link</button>
+      <p class="small"><button type="button" class="link" data-back>Back to sign in</button></p>
+    </form>
+
+    <div id="forgotSent" class="panel" hidden>
+      <h2>Check your email</h2>
+      <p>If there’s an account for <strong id="forgotTo"></strong>, a reset link is on its way. It works once and expires in an hour.</p>
+      <p class="muted small">Nothing after a few minutes? Check your spam folder, and that you typed the address you signed up with.</p>
+      <p class="small"><button type="button" class="link" data-back>Back to sign in</button></p>
+    </div>
+
+    <form id="resetForm" class="panel" novalidate hidden>
+      <h2>Choose a new password</h2>
+      <label class="f">New password<input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
+      <label class="f">Type it again<input name="confirm" type="password" autocomplete="new-password" required></label>
+      <p class="hint">At least 8 characters. You’ll be signed out on every other device.</p>
+      <p class="error" id="resetError" role="alert"></p>
+      <button class="primary" type="submit">Save new password</button>
+    </form>
+
+    <div id="resetBad" class="panel" hidden>
+      <h2>This link has expired</h2>
+      <p>Reset links work once and expire after an hour.</p>
+      <button class="primary" type="button" id="resetAgain">Send a new link</button>
+      <p class="small"><button type="button" class="link" data-back>Back to sign in</button></p>
+    </div>
+  </div>
+</main>
+
+<!-- App -->
+<div id="app" hidden>
+  <nav class="topnav">
+    <div class="wrap navrow">
+      <div class="tabs">
+        <a href="#plan" data-tab="plan">Plan</a>
+        <a href="#library" data-tab="library"><span class="wide">Workout library</span><span class="narrow">Library</span></a>
+        <a href="#account" data-tab="account">Account</a>
+      </div>
+      <div class="who"><span id="who"></span><button class="link" id="logout">Sign out</button></div>
+    </div>
+  </nav>
+
+  <div class="verifybar" id="verifyBar" role="status" hidden>
+    <div class="wrap">
+      <span>Confirm your email address: we sent a link to <strong id="verifyTo"></strong>.</span>
+      <button class="link" id="verifyResend">Send it again</button>
+    </div>
+  </div>
+
+  <div class="wrap" id="view-plan">
+    <header class="planhead">
+      <div>
+        <h1>Your running year</h1>
+        <p class="lede" id="summary"></p>
+        <div class="status" id="status" role="status"></div>
+      </div>
+      <button id="exportPlan">Export plan PDF</button>
+    </header>
+
+    <section class="strip" aria-label="Weekly volume for the year">
+      <svg id="chart" viewBox="0 0 1074 250" role="group" aria-label="52 weeks, select one to see its sessions"></svg>
+    </section>
+    <div class="legend" id="legend"></div>
+
+    <div class="cols">
+      <section class="panel" id="week" aria-live="polite"></section>
+      <div>
+        <section class="panel">
+          <h2>Races</h2>
+          <p class="help">A races get a full build, peak and taper. B races get a short taper. C races are run as training.</p>
+          <div id="races"></div>
+          <div style="margin-top:12px"><button class="primary" id="addRace">Add race</button></div>
+        </section>
+        <section class="panel">
+          <h2>Your setup</h2>
+          <div class="grid2" style="margin-top:14px">
+            <label class="f">Plan starts<input type="date" data-s="start"></label>
+            <label class="f">Units
+              <select data-s="units"><option value="km">Kilometres</option><option value="mi">Miles</option></select>
+            </label>
+            <label class="f"><span>Current weekly volume (<span class="u"></span>)</span><input type="number" min="5" max="300" step="1" data-s="baseVol"></label>
+            <label class="f"><span>Peak weekly volume (<span class="u"></span>)</span><input type="number" min="5" max="300" step="1" data-s="peakVol"></label>
+            <label class="f">Run days per week
+              <select data-s="days"><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select>
+            </label>
+            <label class="f">Long run day
+              <select data-s="longDay">
+                <option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option>
+                <option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option>
+              </select>
+            </label>
+          </div>
+          <p class="help">Volume rises about 8% a week with an easier week every fourth week. Changing these updates every week you haven’t set by hand.</p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap" id="view-library" hidden>
+    <header class="libhead">
+      <div>
+        <h1>Workout library</h1>
+        <p class="lede">Every session in your plan links here. Add your own workouts and swap them into any day.</p>
+      </div>
+      <button class="primary" id="newEx">New workout</button>
+    </header>
+    <div class="filters">
+      <label class="f grow">Search<input type="search" id="exSearch" placeholder="Tempo, hills, long run…"></label>
+      <label class="f">Type<select id="exCat"><option value="">All types</option></select></label>
+    </div>
+    <div id="exList"></div>
+  </div>
+  <div class="wrap narrowwrap" id="view-account" hidden>
+    <header>
+      <h1>Account</h1>
+      <p class="lede">Signed in as <strong id="accName"></strong>.</p>
+    </header>
+
+    <section class="panel" style="margin-top:24px">
+      <h2>Email address</h2>
+      <p class="help">You sign in with this address, and password reset links are sent to it.</p>
+      <div id="emailStatus"></div>
+      <form id="emailForm" class="stack" novalidate>
+        <label class="f">New email address<input name="email" type="email" autocomplete="email" inputmode="email"></label>
+        <p class="hint">We’ll send a link to the new address. Keep signing in with your current one until you click it.</p>
+        <p class="error" id="emailError" role="alert"></p>
+        <div class="row"><button class="primary" type="submit">Change email</button></div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>Change password</h2>
+      <form id="pwForm" class="stack" novalidate>
+        <input type="email" name="email" autocomplete="username" hidden>
+        <label class="f">Current password<input name="current" type="password" autocomplete="current-password" required></label>
+        <label class="f">New password<input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
+        <label class="f">Type the new password again<input name="confirm" type="password" autocomplete="new-password" required></label>
+        <p class="hint">At least 8 characters. Your other devices will be signed out.</p>
+        <p class="error" id="pwError" role="alert"></p>
+        <p class="ok" id="pwOk" role="status"></p>
+        <div class="row"><button class="primary" type="submit">Change password</button></div>
+      </form>
+    </section>
+  </div>
+</div>
+
+<dialog id="modal" aria-labelledby="modalTitle">
+  <div id="modalBody"></div>
+</dialog>
+
+<script src="/plan.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

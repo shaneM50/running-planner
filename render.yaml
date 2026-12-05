@@ -1,0 +1,40 @@
+# Render Blueprint: describes the service so Render can set it up for you.
+# See DEPLOYMENT.md for the step-by-step guide.
+#
+# Runs on Render's free plan, with the data in a free Neon Postgres
+# database (DATABASE_URL), so nothing is lost when Render puts the app to
+# sleep, restarts it or deploys a new version.
+services:
+  - type: web
+    name: running-planner
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    # Deploy only after the GitHub Actions tests pass for the commit.
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # You'll be asked for these when you create the Blueprint.
+      # DATABASE_URL: your Neon connection string (required).
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_URL
+        sync: false
+      # Leave the mail settings blank to print emails to the log instead.
+      - key: MAIL_FROM
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
