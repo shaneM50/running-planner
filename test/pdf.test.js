@@ -222,3 +222,22 @@ describe('weekly PDF', () => {
     pages.forEach((p, i) => assert.match(p, new RegExp(`Page ${i + 1} of ${pages.length}`)));
   });
 });
+
+describe('PDFs with edited weeks', () => {
+  test('the week PDF shows changed distances, phase and the new total', () => {
+    const s = state({ weeks: { 8: { phase: 'recovery', dist: { 6: 9 } } } });
+    const text = pdfText(buildWeekPdf({ state: s, exercises: EX, weekIndex: 8, now: NOW })).join('\n');
+    assert.match(text, /Recovery/);
+    assert.match(text, /\b9 km\b/);
+    const plan = P.genPlan(s, { exercises: EX });
+    assert.ok(text.includes(`Planned: ${plan[8].total} km`));
+  });
+
+  test('the overall plan uses the edited weekly totals', () => {
+    const s = state({ weeks: { 3: { dist: { 6: 30 } } } });
+    const plan = P.genPlan(s, { exercises: EX });
+    const text = pdfText(buildPlanPdf({ state: s, exercises: EX, now: NOW })).join('\n');
+    assert.ok(text.includes(`${plan[3].total} km`));
+  });
+});
+

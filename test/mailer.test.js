@@ -310,3 +310,105 @@ describe('SMTP over TLS', () => {
     } finally { await new Promise((r) => server.close(r)); }
   });
 });
+
+describe('sending through email provider APIs (for hosts that block SMTP)', () => {
+  const http = require('node:http');
+  const { EmailApiError } = require('../mail/mailer');
+
+  /** A fake provider API that records requests and answers with `reply`. */
+  async function fakeApi(reply = { status: 200, body: { id: 'msg_123' } }) {
+    const calls = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        calls.push({ method: req.method, url: req.url, headers: req.headers, body: JSON.parse(body || '{}') });
+        if (reply.hang) return; // never answer
+        res.writeHead(reply.status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(reply.body));
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    return { calls, apiBase: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
+  }
+  const message = () => ({ to: 'runner@example.com', ...templates.passwordReset({ email: 'runner@example.com', link: 'https://p.example/#reset=abc', minutes: 60 }) });
+
+  test('Resend: posts the message with the API key', async () => {
+    const api = await fakeApi();
+    try {
+      const m = createMailer({ transport: 'resend', apiKey: 're_test', apiBase: api.apiBase, from: 'Running planner <no-reply@planner.example>' });
+      assert.equal(m.kind, 'resend');
+      const r = await m.send(message());
+      assert.match(r.response, /msg_123/);
+      const call = api.calls[0];
+      assert.equal(call.method, 'POST');
+      assert.equal(call.url, '/emails');
+      assert.equal(call.headers.authorization, 'Bearer re_test');
+      assert.equal(call.body.from, 'Running planner <no-reply@planner.example>');
+      assert.deepEqual(call.body.to, ['runner@example.com']);
+      assert.equal(call.body.subject, 'Reset your password');
+      assert.match(call.body.text, /#reset=abc/);
+      assert.match(call.body.html, /#reset=abc/);
+    } finally { await api.close(); }
+  });
+
+  test('Brevo: posts the message with the api-key header', async () => {
+    const api = await fakeApi({ status: 201, body: { messageId: '<abc@smtp-relay.mailin.fr>' } });
+    try {
+      const m = createMailer({ transport: 'brevo', apiKey: 'xkeysib-test', apiBase: api.apiBase, from: 'Running planner <no-reply@planner.example>' });
+      await m.send(message());
+      const call = api.calls[0];
+      assert.equal(call.url, '/v3/smtp/email');
+      assert.equal(call.headers['api-key'], 'xkeysib-test');
+      assert.deepEqual(call.body.sender, { name: 'Running planner', email: 'no-reply@planner.example' });
+      assert.deepEqual(call.body.to, [{ email: 'runner@example.com' }]);
+      assert.equal(call.body.subject, 'Reset your password');
+      assert.match(call.body.htmlContent, /#reset=abc/);
+    } finally { await api.close(); }
+  });
+
+  test('a refused message reports the provider’s reason', async () => {
+    const api = await fakeApi({ status: 403, body: { message: 'The domain is not verified' } });
+    try {
+      const m = createMailer({ transport: 'resend', apiKey: 're_test', apiBase: api.apiBase, from: 'a@planner.example' });
+      await assert.rejects(m.send(message()), (err) => {
+        assert.ok(err instanceof EmailApiError);
+        assert.equal(err.status, 403);
+        assert.match(err.message, /403.*domain is not verified/);
+        return true;
+      });
+    } finally { await api.close(); }
+  });
+
+  test('times out instead of hanging', async () => {
+    const api = await fakeApi({ hang: true });
+    try {
+      const m = createMailer({ transport: 'brevo', apiKey: 'k', apiBase: api.apiBase, from: 'a@planner.example', timeoutMs: 200 });
+      await assert.rejects(m.send(message()), /timed out/);
+    } finally { await api.close(); }
+  });
+
+  test('unreachable providers fail cleanly', async () => {
+    const m = createMailer({ transport: 'resend', apiKey: 'k', apiBase: 'http://127.0.0.1:1', from: 'a@planner.example' });
+    await assert.rejects(m.send(message()), /Couldn’t reach the email provider/);
+  });
+
+  test('the same address checks apply as for SMTP', async () => {
+    const m = createMailer({ transport: 'resend', apiKey: 'k', apiBase: 'http://127.0.0.1:1', from: 'a@planner.example' });
+    await assert.rejects(m.send({ ...message(), to: 'x@example.com\r\nBcc: y@example.com' }), /Invalid recipient/);
+  });
+
+  test('needs an API key and MAIL_FROM', () => {
+    assert.throws(() => createMailer({ transport: 'resend', from: 'a@planner.example' }), /API key/);
+    assert.throws(() => createMailer({ transport: 'brevo', apiKey: 'k' }), /MAIL_FROM is required/);
+  });
+
+  test('environment settings pick the provider: Resend, then Brevo, then SMTP, else print', () => {
+    const from = { MAIL_FROM: 'a@planner.example' };
+    assert.equal(mailerFromEnv({ ...from, RESEND_API_KEY: 'r', BREVO_API_KEY: 'b', SMTP_HOST: 'h' }).kind, 'resend');
+    assert.equal(mailerFromEnv({ ...from, BREVO_API_KEY: 'b', SMTP_HOST: 'h' }).kind, 'brevo');
+    assert.equal(mailerFromEnv({ ...from, SMTP_HOST: 'h' }).kind, 'smtp');
+    assert.equal(mailerFromEnv({}).kind, 'console');
+    assert.match(mailerFromEnv({ ...from, RESEND_API_KEY: 'r' }).describe, /Resend/);
+  });
+});

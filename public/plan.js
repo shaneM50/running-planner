@@ -28,7 +28,7 @@ const CAT_NAMES = {
 // How much of the week's volume each kind of day gets (relative weights).
 const CAT_WEIGHT = { easy: 1, recovery: 1, long: 2.3, workout: 1.4, race: 0, cross: 0, strength: 0, rest: 0 };
 const DIST = { '5K': [5, 3.1], '10K': [10, 6.2], 'Half marathon': [21.1, 13.1], 'Marathon': [42.2, 26.2], 'Ultra': [50, 31] };
-const TAPER = { '5K': 1, '10K': 1, 'Half marathon': 1, 'Marathon': 2, 'Ultra': 2 };
+const TAPER = { '5K': 1, '10K': 1, 'Half marathon': 2, 'Marathon': 2, 'Ultra': 2 };
 const PATTERNS = { 3: [0, -3, -5], 4: [0, -2, -4, -5], 5: [0, -1, -3, -4, -5], 6: [0, -1, -2, -3, -4, -5], 7: [0, -1, -2, -3, -4, -5, -6] };
 // Which library workout each phase uses for the long run (L) and quality days (a, b).
 const PHASE_EX = {
@@ -83,7 +83,22 @@ function normalize(s) {
 }
 
 /* ---------- plan generation ---------- */
-function genPlan(state) {
+/** Phases a runner can choose for a week (race weeks come from races). */
+const EDITABLE_PHASES = ['base', 'build', 'peak', 'taper', 'recovery'];
+
+/** A run's distance the runner typed in, or null. */
+function dayEdit(state, i, k) {
+  const v = state.weeks[i] && state.weeks[i].dist && state.weeks[i].dist[k];
+  const n = typeof v === 'string' && v.trim() === '' ? NaN : Number(v);
+  return v != null && Number.isFinite(n) && n >= 0 && n <= 400 ? n : null;
+}
+
+/**
+ * Build the 52-week plan. With `exercises` (the workout library), each
+ * week's `total` also accounts for distances the runner edited and for
+ * workout swaps; without it, `total` is simply the planned volume.
+ */
+function genPlan(state, { exercises } = {}) {
   const st = state.settings, start = monday(parse(st.start));
   const weeks = Array.from({ length: N }, (_, i) => ({ i, start: addDays(start, i * 7), phase: 'base', factor: null, races: [], cutback: false, vol: 0, auto: 0 }));
   const ok = (w) => w >= 0 && w < N;
@@ -110,6 +125,16 @@ function genPlan(state) {
   for (const r of races) weeks[r.w].races.push(r);
   for (const w of weeks) if (w.races.length) { w.races.sort((a, b) => rank[b.priority] - rank[a.priority]); w.phase = 'race'; }
 
+  // Phases the runner chose for particular weeks. Race weeks always stay race weeks.
+  for (const w of weeks) {
+    const choice = state.weeks[w.i] && state.weeks[w.i].phase;
+    if (w.phase !== 'race' && EDITABLE_PHASES.includes(choice)) {
+      w.autoPhase = w.phase;
+      if (choice !== w.phase) { w.phase = choice; w.factor = null; }
+      w.phaseEdited = true;
+    }
+  }
+
   const base = st.baseVol, peak = Math.max(st.peakVol, base), ui = st.units === 'mi' ? 1 : 0;
   let level = base, streak = 0;
   for (const w of weeks) {
@@ -128,6 +153,17 @@ function genPlan(state) {
     w.auto = Math.round(v);
     const o = state.weeks[w.i] && state.weeks[w.i].override;
     w.vol = (o != null && o !== '') ? +o : w.auto;
+    w.total = w.vol;
+  }
+  // Weeks where the runner changed a run's distance add up differently.
+  if (exercises) {
+    for (const w of weeks) {
+      const d = state.weeks[w.i] && state.weeks[w.i].dist;
+      if (d && Object.keys(d).length) {
+        const sum = sessions(w, { state, plan: weeks, exercises }).reduce((t, x) => t + x.dist, 0);
+        w.total = Math.round(sum * 10) / 10;
+      }
+    }
   }
   return weeks;
 }
@@ -184,6 +220,14 @@ function sessions(wk, { state, plan, exercises = {} }) {
   const wsum = days.reduce((s, x) => s + (x.fixed ? 0 : x.w), 0);
   const remaining = Math.max(0, wk.vol - fixed);
   days.forEach((x) => { x.dist = x.fixed != null ? x.fixed : (wsum ? r1(remaining * x.w / wsum) : 0); });
+
+  // Distances the runner typed in replace the suggestion for that run only.
+  // Rest, cross-training, strength and race days can't be edited.
+  days.forEach((x, k) => {
+    x.editable = x.slug !== 'race-day' && x.w > 0;
+    const v = dayEdit(state, wk.i, k);
+    if (x.editable && v != null) { x.suggested = x.dist; x.dist = r1(v); x.edited = true; }
+  });
   return days;
 }
 
@@ -191,6 +235,6 @@ function sessions(wk, { state, plan, exercises = {} }) {
 return {
   DAY, N, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
   iso, parse, addDays, monday, r1, uid, mod7,
-  defaults, normalize, genPlan, nextGoal, sessions,
+  defaults, normalize, genPlan, nextGoal, sessions, EDITABLE_PHASES,
 };
 });

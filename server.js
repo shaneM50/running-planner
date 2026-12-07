@@ -545,7 +545,10 @@ async function createApp({
   }
 
   route('GET', /^\/api\/export\/plan\.pdf$/, async (req, res, { user, query }) => {
-    const buf = buildPlanPdf({ state: await loadPlanFor(user), locale: query.get('locale') });
+    const state = await loadPlanFor(user);
+    const rows = await listExercises(user.id);
+    const exercises = Object.fromEntries(rows.map((r) => [r.slug, rowToExercise(r)]));
+    const buf = buildPlanPdf({ state, exercises, locale: query.get('locale') });
     sendPdf(res, buf, 'training-plan.pdf');
   });
 
@@ -610,7 +613,11 @@ async function main() {
   const cookieSecure = process.env.COOKIE_SECURE === 'true' ? true
     : process.env.COOKIE_SECURE === 'false' ? false : undefined;
   const appUrl = process.env.APP_URL || `http://localhost:${port}`;
-  const mailer = mailerFromEnv();
+  let mailer;
+  try { mailer = mailerFromEnv(); } catch (err) {
+    console.error(`Email settings problem: ${err.message}`);
+    process.exit(1);
+  }
   let app;
   try {
     app = await createApp({ databaseUrl, dbSchema: process.env.DB_SCHEMA || undefined, dbPath, allowSignup, cookieSecure, appUrl, mailer });
@@ -623,9 +630,13 @@ async function main() {
   app.server.listen(port, () => {
     console.log(`Running planner on http://localhost:${port}`);
     console.log(`Database: ${describeDatabase(app.db)}${allowSignup ? '' : ' (sign-ups closed)'}`);
-    console.log(mailer.kind === 'smtp'
-      ? `Email: sending through ${process.env.SMTP_HOST}`
-      : 'Email: no SMTP_HOST set, so emails are printed here instead of sent');
+    console.log(`Email: ${mailer.describe}`);
+    if (mailer.kind === 'console' && process.env.NODE_ENV === 'production') {
+      console.warn('Warning: emails, including password reset links, are NOT being sent, only printed here. Set RESEND_API_KEY or BREVO_API_KEY (and MAIL_FROM) to send them.');
+    }
+    if (mailer.kind === 'smtp' && process.env.RENDER) {
+      console.warn('Warning: Render’s free plan blocks SMTP, so emails may fail. If they do, use RESEND_API_KEY or BREVO_API_KEY instead.');
+    }
     if (process.env.NODE_ENV === 'production' && app.db.kind === 'sqlite' && path.resolve(dbPath).startsWith(__dirname + path.sep)) {
       console.warn('Warning: the database is inside the app folder. Most hosts wipe this on every deploy. Set DATABASE_URL, or DB_PATH to a persistent disk.');
     }

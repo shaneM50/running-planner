@@ -156,7 +156,7 @@ function chart(L, plan, units, D) {
   L.ensure(H + 10);
   const pg = L.page, x0 = L.margin + axisW, y0 = L.y, w = L.width - axisW;
   const baseY = y0 + H - bottomPad, plotH = H - bottomPad - top;
-  const maxV = Math.max(10, ...plan.map((wk) => wk.vol)) * 1.1;
+  const maxV = Math.max(10, ...plan.map((wk) => wk.total)) * 1.1;
   const yOf = (v) => baseY - (v / maxV) * plotH;
   const step = niceStep(maxV);
   for (let v = step; v < maxV; v += step) {
@@ -169,7 +169,7 @@ function chart(L, plan, units, D) {
   let lastM = -1, lastX = -99;
   for (const wk of plan) {
     const x = x0 + wk.i * slot + (slot - bw) / 2;
-    const h = Math.max(0.5, baseY - yOf(wk.vol));
+    const h = Math.max(0.5, baseY - yOf(wk.total));
     pg.rect(x, baseY - h, bw, h, { fill: wk.cutback ? lighten(C[wk.phase], 0.45) : C[wk.phase] });
     if (wk.races.length) pg.circle(x + bw / 2, baseY - h - 5, 2.4, { fill: C.race });
     const m = wk.start.getMonth();
@@ -185,23 +185,23 @@ const phaseLabel = (wk) => P.PH[wk.phase].name + (wk.cutback ? ' (easier)' : '')
 const fmtVol = (v, units) => `${Number.isInteger(v) ? v : v.toFixed(1)} ${units}`;
 
 /* ---------- overall plan ---------- */
-function buildPlanPdf({ state, locale, owner = '', now = new Date() }) {
+function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }) {
   state = P.normalize(state);
   const D = dates(locale);
-  const plan = P.genPlan(state);
+  const plan = P.genPlan(state, { exercises });
   const units = state.settings.units;
   const doc = new PdfDocument({ title: 'Training plan', author: owner });
   const L = new Layout(doc, { footer: 'Training plan' + (owner ? ` for ${owner}` : '') });
 
   const first = plan[0].start, last = P.addDays(plan[plan.length - 1].start, 6);
-  const total = plan.reduce((s, w) => s + w.vol, 0);
-  const peak = plan.reduce((a, w) => (w.vol > a.vol ? w : a), plan[0]);
+  const total = Math.round(plan.reduce((s, w) => s + w.total, 0));
+  const peak = plan.reduce((a, w) => (w.total > a.total ? w : a), plan[0]);
 
   L.page.text(L.margin, L.y, 'Training plan', { size: 26, weight: 'bold' });
   L.y += 34;
   L.text(D.range(first, last, { day: 'numeric', month: 'long', year: 'numeric' }), { size: 12, color: C.muted });
   L.gap(4);
-  L.text(`52 weeks, ${total.toLocaleString(D.locale)} ${units} in total. Biggest week: ${fmtVol(peak.vol, units)} in week ${peak.i + 1}. ` +
+  L.text(`52 weeks, ${total.toLocaleString(D.locale)} ${units} in total. Biggest week: ${fmtVol(peak.total, units)} in week ${peak.i + 1}. ` +
     `${state.settings.days} run days a week, starting at ${fmtVol(state.settings.baseVol, units)} and building to ${fmtVol(state.settings.peakVol, units)}.`, { size: 10 });
   L.gap(14);
 
@@ -247,7 +247,7 @@ function buildPlanPdf({ state, locale, owner = '', now = new Date() }) {
     { title: 'Week', width: 0.8, cell: (w) => ({ text: String(w.i + 1), weight: 'bold' }) },
     { title: 'Dates', width: 2.4, cell: (w) => ({ text: D.range(w.start, P.addDays(w.start, 6), { day: 'numeric', month: 'short' }) }) },
     { title: 'Phase', width: 2.1, cell: (w) => ({ text: phaseLabel(w), swatch: w.cutback ? lighten(C[w.phase], 0.45) : C[w.phase] }) },
-    { title: 'Planned', width: 1.2, align: 'right', cell: (w) => ({ text: fmtVol(w.vol, units), weight: w.phase === 'peak' ? 'bold' : 'regular' }) },
+    { title: 'Planned', width: 1.2, align: 'right', cell: (w) => ({ text: fmtVol(w.total, units), weight: w.phase === 'peak' ? 'bold' : 'regular' }) },
     { title: 'Race', width: 3.2, cell: (w) => ({ text: w.races.map((r) => `${r.name || r.dist} (${r.priority})`).join(', '), color: C.race, weight: 'bold' }) },
   ], plan, { size: 8.5, rowH: 14.5 });
 
@@ -259,7 +259,7 @@ function buildPlanPdf({ state, locale, owner = '', now = new Date() }) {
 function buildWeekPdf({ state, exercises, weekIndex, locale, includeNotes = false, owner = '', now = new Date() }) {
   state = P.normalize(state);
   const D = dates(locale);
-  const plan = P.genPlan(state);
+  const plan = P.genPlan(state, { exercises });
   const wk = plan[weekIndex];
   if (!wk) throw new RangeError('No such week');
   const units = state.settings.units;
@@ -279,7 +279,7 @@ function buildWeekPdf({ state, exercises, weekIndex, locale, includeNotes = fals
   const pill = phaseLabel(wk), pw = measure(pill, 9.5, 'bold') + 16;
   L.page.rect(L.margin, L.y, pw, 17, { fill: wk.cutback ? lighten(C[wk.phase], 0.2) : C[wk.phase] });
   L.page.text(L.margin + 8, L.y + 4, pill, { size: 9.5, weight: 'bold', color: C.white });
-  let stats = `Planned: ${fmtVol(wk.vol, units)}`;
+  let stats = `Planned: ${fmtVol(wk.total, units)}`;
   if (data.actual != null && data.actual !== '') stats += `     Logged: ${fmtVol(+data.actual, units)}`;
   L.page.text(L.margin + pw + 12, L.y + 3.5, stats, { size: 10.5, weight: 'bold' });
   L.y += 26;

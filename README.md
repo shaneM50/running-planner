@@ -28,7 +28,7 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 
 - **A year at a glance.** A chart of all 52 weeks shows planned mileage as bars, coloured by training phase. It also marks your races, today's week, and what you actually ran.
 - **Plans built around your races.** A races get a full build, peak and taper. B races get a short taper. C races are treated as training runs. Recovery weeks follow automatically.
-- **Sensible progression.** Mileage rises about 8% a week, with an easier week every fourth week. It levels off at your chosen peak.
+- **Sensible progression.** Mileage rises incrementally each week, with an easier week every fourth week. It levels off at your chosen peak.
 - **Day-by-day sessions.** Each week is split into runs based on how many days you run and which day you do your long run. Workouts change with the phase: strides and hills in base, tempo and intervals in build, race-pace work in peak, sharpeners in the taper.
 - **Workout library.** 27 built-in workouts, each with a summary, purpose, step-by-step instructions, effort guide and tips. Add your own or copy and customise a built-in one.
 - **Swap any day.** Replace a planned workout with anything from the library. The week's distance is rebalanced across the other days.
@@ -74,7 +74,7 @@ A new plan includes a sample spring marathon so you can see how a plan looks. Ed
 - **Date**
 - **Distance:** 5K, 10K, half marathon, marathon or ultra
 - **Priority:**
-  - **A:** your main goal races. The plan builds towards these with roughly 8 weeks of build, 3 weeks of peak, a taper of 1 week (2 for marathons and ultras), then recovery.
+  - **A:** your main goal races. The plan builds towards these with roughly 8 weeks of build, 3 weeks of peak, a taper of 1 or 2 weeks, then recovery.
   - **B:** races you want to run well but not build the year around. They get a lighter week beforehand and a recovery week after.
   - **C:** training races. The race week is adjusted to fit the race in, but nothing else changes.
 
@@ -106,6 +106,10 @@ The week panel shows:
 - **Actually ran.** Your real total for the week.
 - **Seven days of sessions**, each with its distance. Rest days show no distance.
 - **Notes** for anything worth remembering: niggles, sleep, weather, how a session felt.
+
+**Change the phase of a week.** The coloured phase label under the week's title is a menu. Choose a different phase, for example **Recovery** when you're ill or travelling, or **Build** to start harder work earlier. The week's mileage and workouts change to match, and the weeks after it carry on from there. **Use planned phase** puts it back. Race weeks can't be changed this way; move or remove the race instead.
+
+**Change the distance of a run.** Click or tap any run's distance and type a new one. Only that run changes; the other days keep their suggested distances, and the week's total (and its bar in the chart) updates to match. Changed distances are highlighted, with a ↺ button to go back to the suggestion, and **Use suggested distances** resets the whole week. If you later change the week's planned mileage, only the runs you haven't changed are adjusted. Rest days, race days and cross-training don't have a distance to change.
 
 Tick the box next to a day when you've done it. Ticking days fills in **Actually ran** for you by adding up the ticked sessions. If you type your own total instead, ticking stops changing it.
 
@@ -185,7 +189,7 @@ Every change saves automatically a moment after you make it. The status line und
 
 The training logic lives in `public/plan.js`. It runs in the browser, so the plan updates instantly as you edit.
 
-**Phases.** The plan works backwards from each A race. Race week comes first, then the taper before it (1 week, or 2 for marathons and ultras). Before that come 3 weeks of peak and 8 weeks of build. Each B race gets a single lighter week before it. Recovery follows each race: 2 weeks after an A marathon or ultra, 1 week after other A and B races, and none after a C race. Any week not claimed by a race block is base. When race blocks overlap, A races take priority, and race weeks always stay race weeks.
+**Phases.** The plan works backwards from each A race. Race week comes first, then the taper before it. Before that come 3 weeks of peak and 8 weeks of build. Each B race gets a single lighter week before it. Recovery follows each race: 2 weeks after an A marathon or ultra, 1 week after other A and B races, and none after a C race. Any week not claimed by a race block is base. When race blocks overlap, A races take priority, and race weeks always stay race weeks.
 
 **Weekly volume.**
 - Week 1 is your current volume.
@@ -224,7 +228,7 @@ The app is deliberately light: **one npm dependency** (`pg`, the Postgres driver
 | Database | **Postgres** (e.g. Neon) via `pg`, or **SQLite** via `node:sqlite` | Postgres when `DATABASE_URL` is set, which is what the live site uses. Otherwise a SQLite file, which is handy locally and needs nothing installed |
 | Passwords | `crypto.scrypt` | Salted, memory-hard hashing with timing-safe comparison |
 | Sessions | Random 256-bit tokens | Stored as SHA-256 hashes in the database; sent as `HttpOnly`, `SameSite=Lax` cookies |
-| Email | Built-in SMTP client (`mail/`) | Works with any SMTP provider; STARTTLS or TLS; prints emails to the terminal in development |
+| Email | Built-in mailer (`mail/`) | Resend or Brevo web APIs (work where SMTP is blocked), or any SMTP provider; prints emails to the log in development |
 | Frontend | Plain HTML, CSS and JavaScript | No framework or bundler; the chart is hand-built SVG; responsive CSS for phones, tablets and desktops |
 | PDFs | Built-in PDF writer (`pdf/`) | Generated on the server with the standard Helvetica fonts; no libraries |
 | Fonts | Barlow and Barlow Condensed | Loaded from Google Fonts, with system font fallbacks |
@@ -254,7 +258,7 @@ Browser                                  Server (Node.js)
 - **The plan is computed in the browser.** The server stores only your inputs: settings, races, overrides, ticks, notes and swaps. These are saved as a single JSON document per user. The 52-week plan is rebuilt from them each time, so improving the logic in `plan.js` improves everyone's plan without migrating any data.
 - **The workout library lives in the database.** Built-in workouts are written from `exercises.seed.js` every time the server starts, so edits to that file roll out automatically. Custom workouts are rows belonging to a user. Plans refer to workouts by a stable `slug`, so renaming a workout never breaks a plan.
 - **PDFs are generated on the server.** They use the same `plan.js` as the browser, so a PDF always matches what you see in the app. The small PDF writer in `pdf/writer.js` handles pages, text, shapes and word wrapping. `pdf/exports.js` lays out the two documents.
-- **Emails are sent in the background.** The server answers straight away and hands the email to your SMTP provider afterwards, so a "forgot password" request takes the same time whether or not the account exists. The SMTP client in `mail/mailer.js` refuses to send over an unencrypted connection unless you explicitly allow it. Without `SMTP_HOST` set, emails are printed to the terminal instead, which is handy for local development.
+- **Emails are sent in the background.** The server answers straight away and hands the email to your email provider afterwards, so a "forgot password" request takes the same time whether or not the account exists. The SMTP client in `mail/mailer.js` refuses to send over an unencrypted connection unless you explicitly allow it. Without `SMTP_HOST` set, emails are printed to the terminal instead, which is handy for local development.
 - **One database layer, two databases.** `db.js` gives the rest of the app a small async interface (`get`, `all`, `run`, `transaction`) and writes SQL that works on both Postgres and SQLite. The test suite runs against both in CI, so they behave the same.
 - **Database tables:**
 
@@ -389,8 +393,8 @@ The `-v planner-data:/data` part keeps your database in a Docker volume, so it s
 | `EADDRINUSE: address already in use` | Something else is using port 3000. Stop it, or start with `PORT=3001 npm start`. |
 | Fonts look plain | Google Fonts couldn't load, for example when you're offline. The app falls back to system fonts and works normally. |
 | Signed out unexpectedly | Sessions last 30 days. Changing or resetting your password signs out other devices. Deleting the `data/` folder also removes all accounts. |
-| Where's my reset email when running locally? | Without `SMTP_HOST`, emails are printed in the terminal running the server. Copy the link from there. |
-| Emails aren't arriving in production | Check the server log for `Email to ... failed` messages. Check `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM`. Make sure your sending domain is verified with your provider, or emails may land in spam or be rejected. |
+| Where's my reset email when running locally? | Without an email provider set up, emails are printed in the terminal running the server. Copy the link from there. |
+| Emails aren't arriving in production | Check the server log: the `Email:` line at startup says which provider is in use, and `Email to ... failed` messages give the provider's reason. On Render's free plan, use `RESEND_API_KEY` or `BREVO_API_KEY`, not SMTP. With Resend's `onboarding@resend.dev` sender, emails only reach your own Resend account address. Make sure your sending domain is verified with your provider, or emails may land in spam or be rejected. |
 | Links in emails point to localhost | Set `APP_URL` to your site's public address, e.g. `https://planner.example.com`. |
 | Someone can't get reset emails (e.g. they signed up with a mistyped address) | Run `npm run set-password -- <their email>` with the same database settings as the server. With Neon, you can do this from your own computer: run `npm install`, then `DATABASE_URL="<your Neon connection string>" npm run set-password -- their@email.com`. It prints a temporary password and signs them out everywhere. They sign in with it, then fix their email and change their password on the Account page. |
 
@@ -408,16 +412,37 @@ Set these as environment variables:
 | `ALLOW_SIGNUP` | `true` | Set to `false` to stop new sign-ups, for example once you've made your own account |
 | `COOKIE_SECURE` | auto | `true` always marks cookies `Secure`, `false` never does. By default, they're marked `Secure` when the request came over HTTPS, including behind a proxy that sets `X-Forwarded-Proto`. |
 | `APP_URL` | `http://localhost:PORT` | Your site's public address. Used to build links in emails. **Set this in production.** |
-| `SMTP_HOST` | none | Your email provider's SMTP server. If unset, emails are printed to the terminal instead of sent. |
+| `MAIL_FROM` | none | Sender shown on emails, e.g. `Running planner <no-reply@yourdomain.com>`. Required when any email provider below is set. |
+| `RESEND_API_KEY` | none | Send email through Resend's web API. Works on hosts that block SMTP, such as Render's free plan. |
+| `BREVO_API_KEY` | none | Send email through Brevo's web API. Also works where SMTP is blocked. |
+| `SMTP_HOST` | none | Send email through any SMTP server instead. Doesn't work on Render's free plan. |
 | `SMTP_PORT` | `587` | `587` for STARTTLS (most providers) or `465` for TLS |
 | `SMTP_SECURE` | from the port | `starttls`, `tls`, or `none`. `none` sends unencrypted and is only for local test mail servers. |
 | `SMTP_USER` | none | SMTP username, if your provider needs one |
 | `SMTP_PASS` | none | SMTP password or API key |
-| `MAIL_FROM` | none | Sender shown on emails, e.g. `Running planner <no-reply@yourdomain.com>`. Required when `SMTP_HOST` is set. |
+
+If none of `RESEND_API_KEY`, `BREVO_API_KEY` or `SMTP_HOST` is set, emails are printed to the server's log instead of sent. That's handy when developing; in production the log shows a warning. If more than one is set, the first in that order is used.
 
 ### Setting up email
 
-Any provider that offers SMTP works. Some common settings:
+There are two ways to send email:
+
+- **A provider's web API** (`RESEND_API_KEY` or `BREVO_API_KEY`). The app sends each email as an ordinary HTTPS request, so it works on any host. **Use this on Render's free plan**, which blocks the network ports SMTP needs.
+- **SMTP** (`SMTP_HOST` and friends). Works with almost any provider, on hosts that allow it (your own computer, a VPS, Render's paid plans).
+
+**Resend** (web API, easiest to start)
+1. Sign up at [resend.com](https://resend.com) and create an API key with sending access.
+2. Set `RESEND_API_KEY` to the key, and `MAIL_FROM`:
+   - **Without your own domain:** `Running planner <onboarding@resend.dev>`. Resend then only delivers to the email address of your Resend account, so sign up for the planner with that same address. Fine if you're the only person using the app.
+   - **With a domain:** add and verify it in Resend (it shows you the DNS records to add), then use an address on it, e.g. `Running planner <no-reply@yourdomain.com>`. Emails can then go to anyone.
+
+**Brevo** (web API)
+1. Sign up at [brevo.com](https://www.brevo.com), add and verify a sender address (or your domain), and create an API key.
+2. Set `BREVO_API_KEY` to the key, and `MAIL_FROM` to the verified sender address.
+
+Sending from a free address like Gmail through a provider often lands in spam, because those addresses aren't allowed to be sent from other services. A domain of your own, verified with the provider, gives the best delivery.
+
+**SMTP** (where it's allowed). Some common settings:
 
 | Provider | `SMTP_HOST` | `SMTP_PORT` | `SMTP_USER` | `SMTP_PASS` |
 | --- | --- | --- | --- | --- |
@@ -427,18 +452,9 @@ Any provider that offers SMTP works. Some common settings:
 | Amazon SES | `email-smtp.<region>.amazonaws.com` | `587` | Your SMTP username | Your SMTP password |
 | Gmail | `smtp.gmail.com` | `587` | Your Gmail address | An [app password](https://support.google.com/accounts/answer/185833), not your normal password |
 
-Check your provider's documentation for current values. For reliable delivery, verify your sending domain with the provider (it will ask you to add SPF and DKIM DNS records), and use an address on that domain in `MAIL_FROM`.
+Check your provider's documentation for current values.
 
-Example:
-
-```bash
-APP_URL=https://planner.example.com \
-SMTP_HOST=smtp.resend.com SMTP_USER=resend SMTP_PASS=re_xxxxxxxx \
-MAIL_FROM="Running planner <no-reply@planner.example.com>" \
-npm start
-```
-
-When the server starts, it tells you whether it's sending email or printing it.
+When the server starts, its log says how email is being handled, for example `Email: Resend (web API)` or `Email: printed to this log (no email provider set up)`. If sending fails, the log shows `Email to ... failed:` followed by the provider's reason.
 
 ---
 
@@ -449,7 +465,7 @@ npm test                # run the full suite
 npm run test:coverage   # run with a coverage report
 ```
 
-Tests use Node's built-in test runner. The suite has 195 tests and runs in a few seconds.
+Tests use Node's built-in test runner. The suite has 220 tests and runs in a few seconds.
 
 By default the tests use SQLite, so they need nothing installed. To run them against Postgres too, run `npm install` and point `TEST_DATABASE_URL` at a database you don't mind the tests using; each test server creates its own schema and drops it afterwards:
 
@@ -468,6 +484,8 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - daily sessions adding up to the week for every combination of run days and long-run day
 - the right workouts for each phase and race distance
 - workout swaps
+- choosing a phase for a week, including race weeks staying fixed
+- changing a run's distance: only that run changing, totals updating, and rest or race days staying fixed
 - that every workout the planner uses exists in the library
 
 **`test/pdf.test.js`** covers the PDFs:
@@ -490,7 +508,8 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - upgrading username-based databases from earlier versions, keeping plans, sessions and cascading deletes intact
 - the admin `set-password` script
 
-**`test/mailer.test.js`** covers sending email, against a fake SMTP server:
+**`test/mailer.test.js`** covers sending email, against fake Resend and Brevo APIs and a fake SMTP server:
+- the exact requests sent to Resend and Brevo, their error messages, timeouts, and which provider the settings pick
 - building messages: headers, encoded subjects and names, plain text and HTML parts
 - rejecting invalid addresses and header injection
 - logging in with AUTH PLAIN and AUTH LOGIN, and reporting server errors and timeouts
@@ -533,7 +552,7 @@ running-planner/
 ├── db.js                  Database layer: Postgres or SQLite, schema, setup, seeding
 ├── exercises.seed.js      Built-in workout library
 ├── mail/
-│   ├── mailer.js          SMTP client and message building, plus console and test transports
+│   ├── mailer.js          Resend and Brevo APIs, SMTP client, message building, console and test transports
 │   └── templates.js       The reset, confirmation and password-changed emails
 ├── pdf/
 │   ├── writer.js          Minimal PDF writer: pages, text, shapes, wrapping

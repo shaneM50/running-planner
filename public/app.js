@@ -33,7 +33,7 @@ let state = defaults(), PLAN = [], selected = 0;
 let me = null, EX = {}, EXLIST = [], CATS = Object.keys(CAT_NAMES);
 const exName = (slug, fallback) => (EX[slug] && EX[slug].name) || fallback || 'Workout';
 
-function genPlan() { PLAN = P.genPlan(state); }
+function genPlan() { PLAN = P.genPlan(state, { exercises: EX }); }
 function sessions(wk) { return P.sessions(wk, { state, plan: PLAN, exercises: EX }); }
 
 /* ---------- plan rendering ---------- */
@@ -45,7 +45,7 @@ function wkData(i) { if (!state.weeks[i]) state.weeks[i] = {}; return state.week
 
 function renderChart() {
   const X0 = 34, BW = 20, base = 200, top = 34;
-  const maxV = Math.max(10, ...PLAN.map((w) => Math.max(w.vol, actual(w.i) || 0))) * 1.1;
+  const maxV = Math.max(10, ...PLAN.map((w) => Math.max(w.total, actual(w.i) || 0))) * 1.1;
   const y = (v) => base - v / maxV * (base - top);
   let s = '';
   const step = niceStep(maxV);
@@ -54,7 +54,7 @@ function renderChart() {
   s += `<text class="gl" x="0" y="${top - 14}">${U()}/week</text>`;
   let lastM = -1, lastX = -99;
   PLAN.forEach((w) => {
-    const x = X0 + w.i * BW + 3, h = Math.max(1, base - y(w.vol));
+    const x = X0 + w.i * BW + 3, h = Math.max(1, base - y(w.total));
     s += `<rect x="${x}" y="${base - h}" width="14" height="${h}" rx="2" fill="var(--${w.phase})" opacity="${w.cutback ? 0.55 : 1}"/>`;
     const a = actual(w.i);
     if (a != null && a > 0) { const ah = base - y(a); s += `<rect x="${x + 5}" y="${base - ah}" width="4" height="${ah}" rx="1" fill="var(--ink)"/>`; }
@@ -70,7 +70,7 @@ function renderChart() {
   const t = todayIdx();
   if (t >= 0 && t < N) { const tx = X0 + t * BW + 10; s += `<line class="today" x1="${tx}" x2="${tx}" y1="${top - 6}" y2="${base + 24}"/><text class="tl" x="${tx + 4}" y="${base + 36}">Today</text>`; }
   PLAN.forEach((w) => {
-    const lbl = `Week ${w.i + 1}, ${fmt(w.start)}: ${PH[w.phase].name}, ${w.vol} ${U()}${w.races.length ? ', race: ' + (w.races[0].name || w.races[0].dist) : ''}`;
+    const lbl = `Week ${w.i + 1}, ${fmt(w.start)}: ${PH[w.phase].name}, ${w.total} ${U()}${w.races.length ? ', race: ' + (w.races[0].name || w.races[0].dist) : ''}`;
     s += `<rect class="hit" data-w="${w.i}" x="${X0 + w.i * BW}" y="0" width="${BW}" height="250" tabindex="0" role="button" aria-label="${esc(lbl)}" aria-pressed="${w.i === selected}"><title>${esc(lbl)}</title></rect>`;
   });
   $('#chart').innerHTML = s;
@@ -92,16 +92,16 @@ function renderLegend() {
 }
 
 function renderSummary() {
-  const total = PLAN.reduce((s, w) => s + w.vol, 0);
+  const total = Math.round(PLAN.reduce((s, w) => s + w.total, 0));
   const done = PLAN.reduce((s, w) => s + (actual(w.i) || 0), 0);
-  const pk = PLAN.reduce((a, w) => (w.vol > a.vol ? w : a), PLAN[0]);
+  const pk = PLAN.reduce((a, w) => (w.total > a.total ? w : a), PLAN[0]);
   const t = Math.max(0, todayIdx());
   const today0 = new Date(new Date().toDateString());
   const nx = PLAN.slice(t).flatMap((w) => w.races).find((r) => r.d >= today0);
   const n = state.races.length;
   let txt = `52 weeks from ${esc(fmt(PLAN[0].start, { day: 'numeric', month: 'long', year: 'numeric' }))}, ${n} race${n === 1 ? '' : 's'}, <strong>${total.toLocaleString()} ${U()}</strong> planned`;
   if (done > 0) txt += ` and ${Math.round(done).toLocaleString()} ${U()} logged so far`;
-  txt += `. Biggest week: ${pk.vol} ${U()} in week ${pk.i + 1}.`;
+  txt += `. Biggest week: ${pk.total} ${U()} in week ${pk.i + 1}.`;
   if (nx) { const wks = Math.round((nx.d - new Date()) / DAY / 7); txt += ` Next up: <strong>${esc(nx.name || nx.dist)}</strong> ${wks <= 0 ? 'this week' : 'in ' + wks + ' week' + (wks === 1 ? '' : 's')}.`; }
   else if (!n) txt += ' Add a goal race to shape the year around it.';
   $('#summary').innerHTML = txt;
@@ -113,6 +113,35 @@ function ovNote(w, d) {
     : 'Suggested from your setup';
 }
 
+/** The phase control: a menu for normal weeks, a fixed label for race weeks. */
+function phasePicker(w) {
+  const easier = w.cutback ? '<span class="small muted">easier week</span>' : '';
+  if (w.phase === 'race') {
+    return `<div class="phaserow"><span class="phasetag" style="background:var(--race)">${PH.race.name}</span>
+      <span class="small muted">Set by the race. Move or remove the race to change it.</span></div>`;
+  }
+  const planned = w.phaseEdited ? w.autoPhase : w.phase;
+  const opts = [`<option value="">${esc(PH[planned].name)} (planned)</option>`]
+    .concat(P.EDITABLE_PHASES.filter((p) => p !== planned).map((p) => `<option value="${p}" ${w.phaseEdited && w.phase === p ? 'selected' : ''}>${esc(PH[p].name)}</option>`));
+  return `<div class="phaserow">
+    <label class="phasepick" style="--pc:var(--${w.phase})"><span class="sr">Phase for this week</span>
+      <select id="phaseSel" aria-label="Phase for this week">${opts.join('')}</select></label>
+    ${w.phaseEdited && w.phase !== planned ? `<span class="swapped">changed</span> <button class="link" id="resetPhase">Use planned phase</button>` : ''}
+    ${easier}
+  </div>`;
+}
+
+/** Line under the days explaining how edited runs change the week's total. */
+function totalNote(w) {
+  const d = state.weeks[w.i] || {};
+  const n = Object.keys(d.dist || {}).length;
+  if (!n) return 'Tip: click or tap a distance to change it.';
+  const diff = Math.round((w.total - w.vol) * 10) / 10;
+  const runs = n === 1 ? '1 run' : `${n} runs`;
+  const change = diff === 0 ? '' : `, ${Math.abs(diff)} ${U()} ${diff > 0 ? 'more' : 'less'} than planned`;
+  return `You changed the distance of ${runs}. This week adds up to <strong>${w.total} ${U()}</strong>${change}. <button class="link" id="resetDists">Use suggested distances</button>`;
+}
+
 function renderWeek() {
   const w = PLAN[selected], d = state.weeks[w.i] || {}, end = addDays(w.start, 6);
   const o = d.override != null && d.override !== '';
@@ -121,7 +150,7 @@ function renderWeek() {
     <div class="wkhead">
       <div>
         <h2>Week ${w.i + 1}: ${esc(fmt(w.start))} to ${esc(fmt(end))}</h2>
-        <span class="phasetag" style="background:var(--${w.phase})">${PH[w.phase].name}${w.cutback ? ', easier week' : ''}</span>
+        ${phasePicker(w)}
       </div>
       <div class="nav">
         <button id="exportWeek">Export week PDF</button>
@@ -136,6 +165,7 @@ function renderWeek() {
       <span class="small muted" id="ovnote">${ovNote(w, d)}</span>
     </div>
     <ul class="days" id="days"></ul>
+    <p class="totalnote small" id="totalNote" role="status"></p>
     <h3>Notes</h3>
     <textarea id="notes" placeholder="How did the week feel? Niggles, sleep, conditions…">${esc(d.notes || '')}</textarea>`;
   renderDays();
@@ -152,9 +182,12 @@ function renderDays() {
       ${cat === 'rest' ? '<span></span>' : `<input type="checkbox" data-tick="${k}" ${ticks[k] ? 'checked' : ''} aria-label="Mark ${DN_LONG[k]} done">`}
       <span><span class="dn">${DN[k]}</span><br><span class="dd">${esc(fmt(addDays(w.start, k)))}</span></span>
       <span class="ds ${cls}"><button class="exlink" data-day="${k}">${esc(label)}</button>${x.swapped ? ' <span class="swapped">swapped</span>' : ''}</span>
-      <span class="dist">${x.dist ? x.dist + ' <span class="small muted">' + U() + '</span>' : ''}</span>
+      <span class="dist">${x.editable
+        ? `<input class="dayd${x.edited ? ' edited' : ''}" type="number" inputmode="decimal" min="0" max="400" step="0.5" data-dist="${k}" value="${x.dist}" aria-label="Distance on ${DN_LONG[k]} (${U()})" title="${x.edited ? `Suggested: ${x.suggested} ${U()}` : 'Change this run’s distance'}"> <span class="small muted">${U()}</span>${x.edited ? `<button class="undist" data-undist="${k}" aria-label="Use the suggested distance, ${x.suggested} ${U()}" title="Use the suggested ${x.suggested} ${U()}">↺</button>` : ''}`
+        : (x.dist ? x.dist + ' <span class="small muted">' + U() + '</span>' : '')}</span>
     </li>`;
   }).join('');
+  $('#totalNote').innerHTML = totalNote(w);
 }
 
 function renderRaces() {
@@ -685,6 +718,14 @@ $('#week').addEventListener('click', (e) => {
   if (n) { selected += +n.dataset.nav; refresh({ week: true }); return; }
   if (e.target.id === 'resetOv') { delete wkData(selected).override; refresh({ week: true }); save(); return; }
   if (e.target.id === 'exportWeek') { openExport('week'); return; }
+  if (e.target.id === 'resetPhase') { delete wkData(selected).phase; refresh({ week: true }); save(); return; }
+  if (e.target.id === 'resetDists') { delete wkData(selected).dist; refresh({ days: true }); save(); return; }
+  const und = e.target.closest('[data-undist]');
+  if (und) {
+    const d = wkData(selected);
+    if (d.dist) { delete d.dist[und.dataset.undist]; if (!Object.keys(d.dist).length) delete d.dist; }
+    refresh({ days: true }); save(); return;
+  }
   const ex = e.target.closest('[data-day]');
   if (ex) { const k = +ex.dataset.day; showExercise(sessions(PLAN[selected])[k].slug, { week: selected, day: k }); }
 });
@@ -700,9 +741,34 @@ $('#week').addEventListener('input', (e) => {
     if (el.value === '') delete d.actual; else d.actual = Math.max(0, +el.value);
     refresh(); save();
   } else if (el.id === 'notes') { d.notes = el.value; save(); }
+  else if (el.dataset.dist != null) {
+    // While typing, update the chart and totals but leave the field alone.
+    const k = el.dataset.dist;
+    d.dist = d.dist || {};
+    if (el.value === '' || !(Number(el.value) >= 0)) delete d.dist[k]; else d.dist[k] = Number(el.value);
+    if (!Object.keys(d.dist).length) delete d.dist;
+    refresh();
+    $('#totalNote').innerHTML = totalNote(PLAN[selected]);
+    save();
+  }
 });
 $('#week').addEventListener('change', (e) => {
-  const el = e.target; if (el.dataset.tick == null) return;
+  const el = e.target;
+  if (el.id === 'phaseSel') {
+    const d = wkData(selected);
+    if (el.value) d.phase = el.value; else delete d.phase;
+    refresh({ week: true }); save(); return;
+  }
+  if (el.dataset.dist != null) {
+    // When the field is left: drop edits that match the suggestion, then redraw.
+    const d = wkData(selected), k = el.dataset.dist;
+    if (d.dist && d.dist[k] != null) {
+      const plain = P.sessions(PLAN[selected], { state: { ...state, weeks: { ...state.weeks, [selected]: { ...d, dist: {} } } }, plan: PLAN, exercises: EX })[k];
+      if (plain && Math.abs(plain.dist - d.dist[k]) < 0.01) { delete d.dist[k]; if (!Object.keys(d.dist).length) delete d.dist; }
+    }
+    refresh({ days: true }); save(); return;
+  }
+  if (el.dataset.tick == null) return;
   const d = wkData(selected); d.ticks = d.ticks || []; d.ticks[+el.dataset.tick] = el.checked;
   if (d.actual == null || d.autoActual) {
     const ss = sessions(PLAN[selected]); const sum = ss.reduce((s, x, k) => s + (d.ticks[k] ? x.dist : 0), 0);
@@ -740,7 +806,11 @@ document.querySelectorAll('[data-s]').forEach((el) => {
       if (el.value !== st.units) {
         const f = el.value === 'mi' ? 0.621371 : 1.609344;
         st.baseVol = Math.round(st.baseVol * f); st.peakVol = Math.round(st.peakVol * f);
-        Object.values(state.weeks).forEach((w) => { if (w.override != null) w.override = Math.round(w.override * f); if (w.actual != null) w.actual = r1(w.actual * f); });
+        Object.values(state.weeks).forEach((w) => {
+          if (w.override != null) w.override = Math.round(w.override * f);
+          if (w.actual != null) w.actual = r1(w.actual * f);
+          if (w.dist) for (const k in w.dist) w.dist[k] = r1(w.dist[k] * f);
+        });
         st.units = el.value;
       }
     } else if (k === 'baseVol' || k === 'peakVol') { const v = +el.value; if (!(v > 0)) { el.value = st[k]; return; } st[k] = v; }

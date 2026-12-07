@@ -390,3 +390,120 @@ describe('nextGoal', () => {
     assert.equal(P.nextGoal(plan, 0).dist, '10K');
   });
 });
+
+describe('choosing a phase for a week', () => {
+  test('a chosen phase replaces the planned one, and the week’s sessions follow it', () => {
+    const state = makeState({ races: [race(25)], weeks: { 12: { phase: 'recovery' } } });
+    const plan = P.genPlan(state);
+    assert.equal(plan[12].phase, 'recovery');
+    assert.equal(plan[12].autoPhase, 'build');
+    assert.ok(plan[12].phaseEdited);
+    const slugs = daysOf(state, plan, 12).map((d) => d.slug);
+    assert.ok(slugs.filter((s) => s !== 'rest').every((s) => s === 'recovery-run'));
+  });
+
+  test('a recovery week has less volume than the build week it replaced', () => {
+    const before = P.genPlan(makeState({ races: [race(25)] }));
+    const after = P.genPlan(makeState({ races: [race(25)], weeks: { 12: { phase: 'recovery' } } }));
+    assert.ok(after[12].vol < before[12].vol * 0.7);
+  });
+
+  test('base weeks can become build or peak weeks, with their workouts', () => {
+    const state = makeState({ weeks: { 5: { phase: 'peak' }, 6: { phase: 'build' } } });
+    const plan = P.genPlan(state);
+    assert.equal(plan[5].phase, 'peak');
+    assert.ok(daysOf(state, plan, 6).some((d) => d.slug === 'tempo-run'));
+  });
+
+  test('choosing the phase it already had is harmless', () => {
+    const plan = P.genPlan(makeState({ weeks: { 2: { phase: 'base' } } }));
+    assert.equal(plan[2].phase, 'base');
+    assert.equal(plan[2].autoPhase, 'base');
+  });
+
+  test('race weeks always stay race weeks', () => {
+    const plan = P.genPlan(makeState({ races: [race(20)], weeks: { 20: { phase: 'build' } } }));
+    assert.equal(plan[20].phase, 'race');
+    assert.ok(!plan[20].phaseEdited);
+  });
+
+  test('unknown phases are ignored', () => {
+    for (const phase of ['race', 'holiday', '', null, 5]) {
+      assert.equal(P.genPlan(makeState({ weeks: { 3: { phase } } }))[3].phase, 'base', String(phase));
+    }
+  });
+
+  test('weeks after the changed one carry on sensibly', () => {
+    const plan = P.genPlan(makeState({ weeks: { 8: { phase: 'recovery' } } }));
+    assert.ok(plan.every((w) => Number.isFinite(w.vol) && w.vol > 0));
+    assert.ok(plan[9].vol > plan[8].vol);
+  });
+});
+
+describe('changing the distance of a run', () => {
+  const run = (plan, state, i) => daysOf(state, plan, i);
+
+  test('only the changed run moves; the others keep their suggested distance', () => {
+    const base = makeState();
+    const before = run(P.genPlan(base), base, 4);
+    const state = makeState({ weeks: { 4: { dist: { 6: 16 } } } });
+    const after = run(P.genPlan(state), state, 4);
+    assert.equal(after[6].dist, 16);
+    assert.ok(after[6].edited);
+    assert.equal(after[6].suggested, before[6].dist);
+    for (const k of [0, 1, 2, 3, 4, 5]) assert.equal(after[k].dist, before[k].dist, `day ${k}`);
+  });
+
+  test('the week’s total includes the change', () => {
+    const state = makeState({ weeks: { 4: { dist: { 6: 20 } } } });
+    const plan = P.genPlan(state, { exercises: EX });
+    const sum = run(plan, state, 4).reduce((t, d) => t + d.dist, 0);
+    assert.equal(plan[4].total, Math.round(sum * 10) / 10);
+    assert.ok(plan[4].total > plan[4].vol);
+    assert.equal(plan[3].total, plan[3].vol, 'other weeks unchanged');
+  });
+
+  test('without the workout library, totals fall back to the planned volume', () => {
+    const plan = P.genPlan(makeState({ weeks: { 4: { dist: { 6: 20 } } } }));
+    assert.equal(plan[4].total, plan[4].vol);
+  });
+
+  test('distances round to the nearest half', () => {
+    const state = makeState({ weeks: { 4: { dist: { 6: 12.3 } } } });
+    assert.equal(run(P.genPlan(state), state, 4)[6].dist, 12.5);
+  });
+
+  test('rest days, race days and cross-training can’t be given a distance', () => {
+    const state = makeState({
+      races: [race(20)],
+      weeks: { 4: { dist: { 0: 10 } }, 20: { dist: { 6: 50 } }, 5: { swaps: { 1: 'cross-training' }, dist: { 1: 8 } } },
+    });
+    const plan = P.genPlan(state);
+    assert.equal(run(plan, state, 4)[0].dist, 0);
+    assert.ok(!run(plan, state, 4)[0].editable);
+    assert.equal(run(plan, state, 20)[6].dist, 42.2);
+    assert.equal(run(plan, state, 5)[1].dist, 0);
+  });
+
+  test('a run can be set to zero', () => {
+    const state = makeState({ weeks: { 4: { dist: { 1: 0 } } } });
+    assert.equal(run(P.genPlan(state), state, 4)[1].dist, 0);
+  });
+
+  test('nonsense values are ignored', () => {
+    for (const v of [-5, 'abc', '', 1000, null]) {
+      const state = makeState({ weeks: { 4: { dist: { 6: v } } } });
+      assert.ok(!run(P.genPlan(state), state, 4)[6].edited, String(v));
+    }
+  });
+
+  test('changing the week’s planned volume rescales only the runs you didn’t change', () => {
+    const state = makeState({ weeks: { 4: { override: 60, dist: { 6: 15 } } } });
+    const days = run(P.genPlan(state), state, 4);
+    assert.equal(days[6].dist, 15);
+    const s2 = makeState({ weeks: { 4: { override: 40, dist: { 6: 15 } } } });
+    const days2 = run(P.genPlan(s2), s2, 4);
+    assert.equal(days2[6].dist, 15);
+    assert.ok(days2[1].dist < days[1].dist);
+  });
+});

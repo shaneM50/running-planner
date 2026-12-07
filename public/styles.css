@@ -255,3 +255,28 @@ button.link.danger{color:var(--race)}
 .verifybar .wrap{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding-top:10px;padding-bottom:10px}
 .verifybar strong{overflow-wrap:anywhere}
 @media (max-width:860px){.verifybar .wrap{padding-top:10px;padding-bottom:10px}}
+
+/* ---------- editing phases and run distances ---------- */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.phaserow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:8px}
+.phasepick{position:relative;display:inline-flex}
+.phasepick select{appearance:none;-webkit-appearance:none;width:auto;min-height:0;padding:4px 30px 4px 12px;border-radius:999px;
+  border:none;background:var(--pc);color:#fff;font-weight:600;font-size:.88rem;cursor:pointer}
+.phasepick::after{content:"";position:absolute;right:12px;top:50%;width:7px;height:7px;margin-top:-5px;border-right:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(45deg);pointer-events:none}
+.phasepick select option{color:var(--ink);background:var(--surface)}
+@media (pointer:coarse){.phasepick select{min-height:36px}}
+.dist{display:flex;align-items:center;justify-content:flex-end;gap:4px;white-space:nowrap}
+/* Looks like plain text until you hover or tap it */
+.days input.dayd{width:4.6em;min-height:0;padding:4px 6px;text-align:right;font-family:var(--display);font-weight:600;font-size:1.05rem;background:transparent;border:1px dashed transparent}
+.days input.dayd:hover{border-color:var(--line)}
+.days input.dayd:focus{background:var(--bg);border:1px solid var(--line)}
+.days input.dayd.edited{color:var(--build);border:1px solid var(--build);background:var(--surface)}
+.undist{border:none;background:none;padding:2px 4px;color:var(--build);font-size:1rem;line-height:1;min-height:0}
+.undist:hover{background:var(--soft)}
+.totalnote{margin:10px 0 0;color:var(--muted)}
+.totalnote:empty{display:none}
+.totalnote strong{color:var(--ink)}
+@media (max-width:640px){
+  .days input.dayd{width:4em;font-size:16px !important}
+  .days li{grid-template-columns:24px 44px 1fr auto;gap:6px}
+}

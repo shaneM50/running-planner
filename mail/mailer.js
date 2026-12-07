@@ -171,13 +171,75 @@ async function smtpSend({ host, port, secure = 'starttls', user, pass, timeoutMs
   }
 }
 
+/* ---------- email provider APIs (HTTPS) ---------- */
+// Some hosts block SMTP: Render's free plan blocks ports 25, 465 and 587.
+// Providers' web APIs work everywhere because they use ordinary HTTPS.
+const API_DEFAULTS = {
+  resend: 'https://api.resend.com',
+  brevo: 'https://api.brevo.com',
+};
+
+class EmailApiError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+
+async function postJson(url, headers, body, timeoutMs) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    throw new EmailApiError(err.name === 'TimeoutError' ? 'Email provider timed out' : `Couldn’t reach the email provider: ${err.message}`);
+  }
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* not JSON */ }
+  if (!res.ok) {
+    const detail = (data && (data.message || data.error || (data.code && `${data.code}`))) || text.slice(0, 200) || res.statusText;
+    throw new EmailApiError(`Email provider refused the message (${res.status}): ${detail}`, res.status);
+  }
+  return data || {};
+}
+
+/** Send with Resend (resend.com): POST /emails with a Bearer API key. */
+function resendTransport({ apiKey, apiBase = API_DEFAULTS.resend, timeoutMs = 15000 }) {
+  return async (from, msg) => {
+    const data = await postJson(`${apiBase}/emails`, { authorization: `Bearer ${apiKey}` }, {
+      from: from.name ? `${from.name} <${from.address}>` : from.address,
+      to: [msg.to], subject: msg.subject, text: msg.text, html: msg.html,
+    }, timeoutMs);
+    return { response: data.id ? `accepted as ${data.id}` : 'accepted' };
+  };
+}
+
+/** Send with Brevo (brevo.com): POST /v3/smtp/email with an api-key header. */
+function brevoTransport({ apiKey, apiBase = API_DEFAULTS.brevo, timeoutMs = 15000 }) {
+  return async (from, msg) => {
+    const data = await postJson(`${apiBase}/v3/smtp/email`, { 'api-key': apiKey }, {
+      sender: from.name ? { name: from.name, email: from.address } : { email: from.address },
+      to: [{ email: msg.to }],
+      subject: msg.subject,
+      // Brevo takes one body type per message; the HTML version already
+      // contains everything the text version does, including the link.
+      htmlContent: msg.html || `<pre>${String(msg.text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</pre>`,
+    }, timeoutMs);
+    return { response: data.messageId ? `accepted as ${data.messageId}` : 'accepted' };
+  };
+}
+
 /* ---------- mailer ---------- */
+const NEEDS_FROM = ['smtp', 'resend', 'brevo'];
+
 function createMailer(config = {}) {
-  if (config.transport === 'smtp' && !config.from) {
+  if (NEEDS_FROM.includes(config.transport) && !config.from) {
     throw new Error('MAIL_FROM is required when sending email, e.g. "Running planner <no-reply@yourdomain.com>"');
   }
   const from = config.from || 'Running planner <no-reply@planner.local>';
-  parseFrom(from); // fail fast on a bad MAIL_FROM
+  const sender = parseFrom(from); // fail fast on a bad MAIL_FROM
 
   if (config.transport === 'memory') {
     const sent = [];
@@ -191,30 +253,49 @@ function createMailer(config = {}) {
     const secure = config.secure || (Number(config.port) === 465 ? 'tls' : 'starttls');
     const port = Number(config.port) || (secure === 'tls' ? 465 : 587);
     const opts = { host: config.host, port, secure, user: config.user, pass: config.pass, tlsOptions: config.tlsOptions };
-    return { kind: 'smtp', send: (msg) => smtpSend(opts, buildMessage({ from, ...msg })) };
+    return { kind: 'smtp', describe: `SMTP server ${config.host}:${port}`, send: (msg) => smtpSend(opts, buildMessage({ from, ...msg })) };
+  }
+  if (config.transport === 'resend' || config.transport === 'brevo') {
+    if (!config.apiKey) throw new Error(`An API key is required to send email with ${config.transport}`);
+    const send = (config.transport === 'resend' ? resendTransport : brevoTransport)(config);
+    const name = config.transport === 'resend' ? 'Resend' : 'Brevo';
+    return {
+      kind: config.transport,
+      describe: `${name} (web API)`,
+      async send(msg) {
+        buildMessage({ from, ...msg }); // same address and header checks as SMTP
+        return send(sender, msg);
+      },
+    };
   }
   const log = config.log || console.log;
   return {
     kind: 'console',
+    describe: 'printed to this log (no email provider set up)',
     async send(msg) {
       buildMessage({ from, ...msg }); // same validation as real sending
-      log(`\n----- Email (not sent: no SMTP server configured) -----\nTo: ${msg.to}\nSubject: ${msg.subject}\n\n${msg.text}\n-------------------------------------------------------\n`);
+      log(`\n----- Email (not sent: no email provider configured) -----\nTo: ${msg.to}\nSubject: ${msg.subject}\n\n${msg.text}\n----------------------------------------------------------\n`);
       return { response: 'logged' };
     },
   };
 }
 
-/** Build a mailer from environment variables. */
+/**
+ * Build a mailer from environment variables. The first one configured wins:
+ * RESEND_API_KEY, then BREVO_API_KEY, then SMTP_HOST. With none of them,
+ * emails are printed to the log, which is what you want when developing.
+ */
 function mailerFromEnv(env = process.env) {
-  return createMailer({
-    transport: env.SMTP_HOST ? 'smtp' : 'console',
-    host: env.SMTP_HOST,
-    port: env.SMTP_PORT,
-    secure: env.SMTP_SECURE,
-    user: env.SMTP_USER,
-    pass: env.SMTP_PASS,
-    from: env.MAIL_FROM,
-  });
+  const common = { from: env.MAIL_FROM };
+  if (env.RESEND_API_KEY) return createMailer({ ...common, transport: 'resend', apiKey: env.RESEND_API_KEY });
+  if (env.BREVO_API_KEY) return createMailer({ ...common, transport: 'brevo', apiKey: env.BREVO_API_KEY });
+  if (env.SMTP_HOST) {
+    return createMailer({
+      ...common, transport: 'smtp', host: env.SMTP_HOST, port: env.SMTP_PORT,
+      secure: env.SMTP_SECURE, user: env.SMTP_USER, pass: env.SMTP_PASS,
+    });
+  }
+  return createMailer({ ...common, transport: 'console' });
 }
 
-module.exports = { createMailer, mailerFromEnv, buildMessage, smtpSend, isEmail, SmtpError };
+module.exports = { createMailer, mailerFromEnv, buildMessage, smtpSend, isEmail, SmtpError, EmailApiError };
