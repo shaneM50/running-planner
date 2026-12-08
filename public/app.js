@@ -115,7 +115,8 @@ function ovNote(w, d) {
 
 /** The phase control: a menu for normal weeks, a fixed label for race weeks. */
 function phasePicker(w) {
-  const easier = w.cutback ? '<span class="small muted">easier week</span>' : '';
+  const canEase = P.STRENGTH_PHASES.includes(w.phase); // base, build and peak weeks
+  const easier = canEase ? `<label class="check easier" title="An easier week keeps about 85% of the current level"><input type="checkbox" id="easierChk" ${w.cutback ? 'checked' : ''}> Easier week</label>${w.easierEdited ? ` <button class="link" id="resetEasier">${w.autoEasier ? 'Use planned easier week' : 'Use planned week'}</button>` : ''}` : '';
   if (w.phase === 'race') {
     return `<div class="phaserow"><span class="phasetag" style="background:var(--race)">${PH.race.name}</span>
       <span class="small muted">Set by the race. Move or remove the race to change it.</span></div>`;
@@ -131,15 +132,18 @@ function phasePicker(w) {
   </div>`;
 }
 
-/** Line under the days explaining how edited runs change the week's total. */
+/** Line under the days explaining how your changes affect the week's total. */
 function totalNote(w) {
   const d = state.weeks[w.i] || {};
-  const n = Object.keys(d.dist || {}).length;
-  if (!n) return 'Tip: click or tap a distance to change it.';
+  const edited = Object.keys(d.dist || {}).length;
+  const addedRuns = sessions(w).reduce((t, x) => t + x.extras.filter((e) => e.isRun && e.dist > 0).length, 0);
+  if (!edited && !addedRuns) return 'Tip: click or tap a distance to change it, or use + Add workout to add another workout to a day.';
+  const parts = [];
+  if (edited) parts.push(`changed the distance of ${edited === 1 ? '1 run' : `${edited} runs`}`);
+  if (addedRuns) parts.push(`added ${addedRuns === 1 ? '1 run' : `${addedRuns} runs`}`);
   const diff = Math.round((w.total - w.vol) * 10) / 10;
-  const runs = n === 1 ? '1 run' : `${n} runs`;
   const change = diff === 0 ? '' : `, ${Math.abs(diff)} ${U()} ${diff > 0 ? 'more' : 'less'} than planned`;
-  return `You changed the distance of ${runs}. This week adds up to <strong>${w.total} ${U()}</strong>${change}. <button class="link" id="resetDists">Use suggested distances</button>`;
+  return `You ${parts.join(' and ')}. This week adds up to <strong>${w.total} ${U()}</strong>${change}.${edited ? ' <button class="link" id="resetDists">Use suggested distances</button>' : ''}`;
 }
 
 function renderWeek() {
@@ -166,7 +170,6 @@ function renderWeek() {
     </div>
     <ul class="days" id="days"></ul>
     <p class="totalnote small" id="totalNote" role="status"></p>
-    <p class="strengthrow small" id="strengthRow"></p>
     <h3>Notes</h3>
     <textarea id="notes" placeholder="How did the week feel? Niggles, sleep, conditions…">${esc(d.notes || '')}</textarea>`;
   renderDays();
@@ -175,36 +178,56 @@ function renderWeek() {
 function renderDays() {
   const w = PLAN[selected], d = state.weeks[w.i] || {}, ticks = d.ticks || [];
   const ss = sessions(w);
+  const distInput = (attrs, value, label, edited, title) =>
+    `<input class="dayd${edited ? ' edited' : ''}" type="number" inputmode="decimal" min="0" max="400" step="0.5" ${attrs} value="${value || ''}" placeholder="0" aria-label="${esc(label)}" title="${esc(title)}"> <span class="small muted">${U()}</span>`;
   $('#days').innerHTML = ss.map((x, k) => {
     const cat = EX[x.slug] ? EX[x.slug].category : 'easy';
     const cls = cat === 'rest' ? 'rest' : cat === 'race' ? 'racex' : (cat === 'workout' || cat === 'long') ? 'q' : '';
     const label = x.slug === 'race-day' ? 'Race: ' + x.note : exName(x.slug);
-    return `<li>
-      ${cat === 'rest' ? '<span></span>' : `<input type="checkbox" data-tick="${k}" ${ticks[k] ? 'checked' : ''} aria-label="Mark ${DN_LONG[k]} done">`}
-      <span><span class="dn">${DN[k]}</span><br><span class="dd">${esc(fmt(addDays(w.start, k)))}</span></span>
-      <span class="ds ${cls}"><button class="exlink" data-day="${k}">${esc(label)}</button>${x.swapped ? ' <span class="swapped">swapped</span>' : ''}${x.extra ? `<br><button class="exlink extra" data-extra="${esc(x.extra)}">+ ${esc(exName(x.extra))}</button>` : ''}</span>
+    const isRest = cat === 'rest' && !x.extras.length;
+    // The day's main session: the one the plan chose (or you swapped in).
+    const main = `<div class="item">
+      <span class="ds ${cls}"><button class="exlink" data-day="${k}">${esc(label)}</button>${x.swapped ? ' <span class="swapped">swapped</span>' : ''}</span>
       <span class="dist">${x.editable
-        ? `<input class="dayd${x.edited ? ' edited' : ''}" type="number" inputmode="decimal" min="0" max="400" step="0.5" data-dist="${k}" value="${x.dist}" aria-label="Distance on ${DN_LONG[k]} (${U()})" title="${x.edited ? `Suggested: ${x.suggested} ${U()}` : 'Change this run’s distance'}"> <span class="small muted">${U()}</span>${x.edited ? `<button class="undist" data-undist="${k}" aria-label="Use the suggested distance, ${x.suggested} ${U()}" title="Use the suggested ${x.suggested} ${U()}">↺</button>` : ''}`
-        : (x.dist ? x.dist + ' <span class="small muted">' + U() + '</span>' : '')}</span>
+        ? distInput(`data-dist="${k}"`, x.dist, `Distance on ${DN_LONG[k]} (${U()})`, x.edited, x.edited ? `Suggested: ${x.suggested} ${U()}` : 'Change this run’s distance')
+          + (x.edited ? `<button class="undist" data-undist="${k}" aria-label="Use the suggested distance, ${x.suggested} ${U()}" title="Use the suggested ${x.suggested} ${U()}">↺</button>` : '')
+        : (x.dist ? x.dist + ' <span class="small muted">' + U() + '</span>' : '')}<span class="rmx-spacer" aria-hidden="true"></span></span>
+    </div>`;
+    // Extra workouts on the same day: the weekly strength session and any you added.
+    const extras = x.extras.map((e) => `<div class="item extra">
+      <span class="ds ${EX[e.slug] && ['workout', 'long'].includes(EX[e.slug].category) ? 'q' : ''}"><button class="exlink" data-extra="${esc(e.slug)}">${esc(exName(e.slug))}</button></span>
+      <span class="dist">${e.isRun ? distInput(`data-xdist="${k}:${e.index}"`, e.dist, `Distance for ${exName(e.slug)} on ${DN_LONG[k]} (${U()})`, false, 'Distance for this run') : ''}<button class="rmx" data-rmextra="${k}:${e.auto ? 'auto' : e.index}" aria-label="Remove ${esc(exName(e.slug))} from ${DN_LONG[k]}" title="Remove">×</button></span>
+    </div>`).join('');
+    return `<li>
+      ${isRest ? '<span></span>' : `<input type="checkbox" data-tick="${k}" ${ticks[k] ? 'checked' : ''} aria-label="Mark ${DN_LONG[k]} done">`}
+      <span><span class="dn">${DN[k]}</span><br><span class="dd">${esc(fmt(addDays(w.start, k)))}</span></span>
+      <div class="items">${main}${extras}
+        <button class="addw" data-add="${k}">+ Add workout</button>
+      </div>
     </li>`;
   }).join('');
   $('#totalNote').innerHTML = totalNote(w);
-  renderStrengthRow(w, ss);
 }
 
-/** The menu for moving or skipping this week's strength session. */
-function renderStrengthRow(w, ss) {
-  const row = $('#strengthRow');
-  if (!P.STRENGTH_PHASES.includes(w.phase)) { row.innerHTML = ''; return; }
-  const choice = (state.weeks[w.i] || {}).strength;
-  const chosen = choice === undefined || choice === null || choice === '' ? '' : String(choice);
-  const autoState = { ...state, weeks: { ...state.weeks, [w.i]: { ...(state.weeks[w.i] || {}), strength: undefined } } };
-  const autoDay = P.strengthDay(w, P.sessions(w, { state: autoState, plan: PLAN, exercises: EX }).map((d) => ({ ...d, extra: undefined })), autoState);
-  const autoLabel = !state.settings.strength ? 'off in your setup' : autoDay == null ? 'none' : DN_LONG[autoDay];
-  const opts = [`<option value="">Automatic (${autoLabel})</option>`]
-    .concat(DN_LONG.map((n, k) => ss[k].slug === 'race-day' ? '' : `<option value="${k}" ${chosen === String(k) ? 'selected' : ''}>${n}</option>`))
-    .concat([`<option value="none" ${chosen === 'none' ? 'selected' : ''}>No strength this week</option>`]);
-  row.innerHTML = `<label class="strengthpick">Strength session <select id="strengthSel">${opts.join('')}</select></label>`;
+/** Pick a workout from the library to add to a day. */
+function openAddWorkout(k) {
+  const w = PLAN[selected];
+  openModal(`
+    <div class="mhead"><h2 id="modalTitle">Add a workout to ${DN_LONG[k]} ${esc(fmt(addDays(w.start, k)))}</h2><button class="icon" data-close aria-label="Close">✕</button></div>
+    <p class="exdesc">Choose from your workout library. Runs you add get their own distance, which counts toward the week’s total.</p>
+    <label class="f">Search<input type="search" id="addSearch" placeholder="Strength, cross-training, easy run…" autocomplete="off"></label>
+    <div id="addList" class="addlist"></div>`);
+  modal.dataset.addday = k;
+  renderAddList('');
+  $('#addSearch').focus();
+}
+function renderAddList(q) {
+  q = q.trim().toLowerCase();
+  const groups = CATS.filter((c) => c !== 'race' && c !== 'rest').map((c) => {
+    const items = EXLIST.filter((x) => x.category === c && (!q || (x.name + ' ' + x.summary).toLowerCase().includes(q)));
+    return items.length ? `<h3>${esc(CAT_NAMES[c] || c)}</h3>${items.map((x) => `<button class="addpick" data-addslug="${esc(x.slug)}"><strong>${esc(x.name)}</strong><span>${esc(x.summary)}</span></button>`).join('')}` : '';
+  }).join('');
+  $('#addList').innerHTML = groups || '<p class="muted">No workouts match.</p>';
 }
 
 function renderRaces() {
@@ -435,6 +458,16 @@ function exerciseForm(e, mode) {
 modal.addEventListener('click', async (ev) => {
   const t = ev.target.closest('button'); if (!t) return;
   if (t.hasAttribute('data-close')) return closeModal();
+  if (t.dataset.addslug) {
+    const k = modal.dataset.addday, d = wkData(selected);
+    d.extras = d.extras || {};
+    (d.extras[k] = d.extras[k] || []).push({ slug: t.dataset.addslug });
+    closeModal(); refresh({ days: true }); save();
+    // An added run needs a distance: put the cursor there.
+    const inputs = document.querySelectorAll(`[data-xdist^="${k}:"]`);
+    if (inputs.length) inputs[inputs.length - 1].focus();
+    return;
+  }
   if (t.id === 'exDownload') return downloadExport();
   if (t.id === 'exShare') return shareExport();
   if (t.dataset.edit) return exerciseForm(EX[t.dataset.edit], 'edit');
@@ -445,7 +478,10 @@ modal.addEventListener('click', async (ev) => {
     try {
       await api('/api/exercises/' + slug, { method: 'DELETE' });
       // Remove it from any day it was swapped into.
-      Object.values(state.weeks).forEach((w) => { if (w.swaps) for (const k in w.swaps) if (w.swaps[k] === slug) delete w.swaps[k]; });
+      Object.values(state.weeks).forEach((w) => {
+        if (w.swaps) for (const k in w.swaps) if (w.swaps[k] === slug) delete w.swaps[k];
+        if (w.extras) for (const k in w.extras) { w.extras[k] = w.extras[k].filter((e) => e.slug !== slug); if (!w.extras[k].length) delete w.extras[k]; }
+      });
       await loadExercises(); renderLibrary(); refresh({ week: true }); save(); closeModal();
     } catch (e) { t.textContent = e.message; }
     return;
@@ -458,6 +494,7 @@ modal.addEventListener('click', async (ev) => {
   }
 });
 
+modal.addEventListener('input', (ev) => { if (ev.target.id === 'addSearch') renderAddList(ev.target.value); });
 modal.addEventListener('change', (ev) => {
   if (ev.target.id === 'exNotes') return prepareExport();
   const el = ev.target; if (el.id !== 'swapSel') return;
@@ -776,6 +813,21 @@ $('#week').addEventListener('click', (e) => {
   }
   const extra = e.target.closest('[data-extra]');
   if (extra) { showExercise(extra.dataset.extra); return; }
+  const add = e.target.closest('[data-add]');
+  if (add) { openAddWorkout(+add.dataset.add); return; }
+  const rm = e.target.closest('[data-rmextra]');
+  if (rm) {
+    const [k, which] = rm.dataset.rmextra.split(':');
+    const d = wkData(selected);
+    if (which === 'auto') d.strength = 'none'; // the automatic weekly strength session
+    else if (d.extras && d.extras[k]) {
+      d.extras[k].splice(+which, 1);
+      if (!d.extras[k].length) delete d.extras[k];
+      if (!Object.keys(d.extras).length) delete d.extras;
+    }
+    refresh({ days: true }); save(); return;
+  }
+  if (e.target.id === 'resetEasier') { delete wkData(selected).easier; refresh({ week: true }); save(); return; }
   const ex = e.target.closest('[data-day]');
   if (ex) { const k = +ex.dataset.day; showExercise(sessions(PLAN[selected])[k].slug, { week: selected, day: k }); }
 });
@@ -791,6 +843,14 @@ $('#week').addEventListener('input', (e) => {
     if (el.value === '') delete d.actual; else d.actual = Math.max(0, +el.value);
     refresh(); save();
   } else if (el.id === 'notes') { d.notes = el.value; save(); }
+  else if (el.dataset.xdist != null) {
+    const [k, j] = el.dataset.xdist.split(':');
+    const item = d.extras && d.extras[k] && d.extras[k][+j];
+    if (item) { if (el.value === '' || !(Number(el.value) >= 0)) delete item.dist; else item.dist = Number(el.value); }
+    refresh();
+    $('#totalNote').innerHTML = totalNote(PLAN[selected]);
+    save();
+  }
   else if (el.dataset.dist != null) {
     // While typing, update the chart and totals but leave the field alone.
     const k = el.dataset.dist;
@@ -804,10 +864,10 @@ $('#week').addEventListener('input', (e) => {
 });
 $('#week').addEventListener('change', (e) => {
   const el = e.target;
-  if (el.id === 'strengthSel') {
-    const d = wkData(selected);
-    if (el.value === '') delete d.strength; else d.strength = el.value === 'none' ? 'none' : Number(el.value);
-    refresh({ days: true }); save(); return;
+  if (el.id === 'easierChk') {
+    const d = wkData(selected), w = PLAN[selected];
+    if (el.checked === w.autoEasier) delete d.easier; else d.easier = el.checked;
+    refresh({ week: true }); save(); return;
   }
   if (el.id === 'phaseSel') {
     const d = wkData(selected);
@@ -826,7 +886,7 @@ $('#week').addEventListener('change', (e) => {
   if (el.dataset.tick == null) return;
   const d = wkData(selected); d.ticks = d.ticks || []; d.ticks[+el.dataset.tick] = el.checked;
   if (d.actual == null || d.autoActual) {
-    const ss = sessions(PLAN[selected]); const sum = ss.reduce((s, x, k) => s + (d.ticks[k] ? x.dist : 0), 0);
+    const ss = sessions(PLAN[selected]); const sum = ss.reduce((s, x, k) => s + (d.ticks[k] ? P.dayDistance(x) : 0), 0);
     if (sum > 0) { d.actual = r1(sum); d.autoActual = true; } else { delete d.actual; delete d.autoActual; }
     const a = $('#act'); if (a) a.value = d.actual != null ? d.actual : '';
   }
@@ -865,6 +925,7 @@ document.querySelectorAll('[data-s]').forEach((el) => {
           if (w.override != null) w.override = Math.round(w.override * f);
           if (w.actual != null) w.actual = r1(w.actual * f);
           if (w.dist) for (const k in w.dist) w.dist[k] = r1(w.dist[k] * f);
+          if (w.extras) for (const k in w.extras) w.extras[k].forEach((e) => { if (e.dist != null) e.dist = r1(e.dist * f); });
         });
         st.units = el.value;
       }

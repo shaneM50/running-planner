@@ -29,7 +29,8 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 - **A year at a glance.** A chart of all 52 weeks shows planned mileage as bars, coloured by training phase. It also marks your races, today's week, and what you actually ran.
 - **Plans built around your races.** A races get a full build, peak and taper. B races get a short taper. C races are treated as training runs. Recovery weeks follow automatically.
 - **Sensible progression.** Mileage rises about 8% a week, with an easier week every fourth week. It levels off at your chosen peak.
-- **A weekly strength session** in base, build and peak weeks, alongside an easy run, so it doesn't change your mileage.
+- **Several workouts per day.** Add any workout from your library to a day, such as strength or cross-training after an easy run, or a second run with its own distance.
+- **A weekly strength session** in base, build and peak weeks, added to a day alongside a run, so it doesn't change your mileage.
 - **Day-by-day sessions.** Each week is split into runs based on how many days you run and which day you do your long run. Workouts change with the phase: strides and hills in base, tempo and intervals in build, race-pace work in peak, sharpeners in the taper.
 - **Workout library.** 27 built-in workouts, each with a summary, purpose, step-by-step instructions, effort guide and tips. Add your own or copy and customise a built-in one.
 - **Swap any day.** Replace a planned workout with anything from the library. The week's distance is rebalanced across the other days.
@@ -111,7 +112,13 @@ The week panel shows:
 
 **Change the phase of a week.** The coloured phase label under the week's title is a menu. Choose a different phase, for example **Recovery** when you're ill or travelling, or **Build** to start harder work earlier. The week's mileage and workouts change to match, and the weeks after it carry on from there. **Use planned phase** puts it back. Race weeks can't be changed this way; move or remove the race instead.
 
-**Strength training.** Base, build and peak weeks include one strength session ("Strength for runners": squats, lunges, calf raises, core). It's shown as **+ Strength for runners** under one of that day's runs; click it for the full routine. It goes on an easy-run day early in the week, away from the long run and never the day before a workout or the long run. If no easy day fits, it's paired with a workout, since strength on a hard day keeps easy days easy. Taper, race and recovery weeks don't have one. Use the **Strength session** menu under the days to move it to another day or skip it for that week, or switch it off for the whole plan in **Your setup**.
+**Several workouts on a day.** Each day lists its workouts. The first is the one the plan chose (or one you swapped in). Under it, **+ Add workout** opens your workout library: search or browse, and pick one to add to that day. Runs you add get their own distance box, and their distance counts toward the week's total and its bar in the chart. Other workouts, like strength or cross-training, have no distance. Remove an added workout with its **×**. Ticking a day marks all of its workouts done, and fills in **Actually ran** with the day's total distance.
+
+**Strength training.** Base, build and peak weeks include one strength session ("Strength for runners": squats, lunges, calf raises, core), listed on a day alongside a run. Click it for the full routine. It goes on an easy-run day early in the week, away from the long run and never the day before a workout or the long run. If no easy day fits, it's paired with a workout, since strength on a hard day keeps easy days easy. Taper, race and recovery weeks don't get one automatically.
+
+To change it for a week, remove it with **×** and, if you want it on a different day, add Strength for runners to that day with **+ Add workout**. Adding strength to any day yourself replaces the automatic one for that week. To switch it off for the whole plan, untick it in **Your setup**.
+
+**Make a week easier.** Base, build and peak weeks have an **Easier week** switch next to the phase. Tick it when you need a lighter week: volume drops to about 85%, the long run is shorter, and the second workout is dropped. The automatic easier week then counts afresh from that week, so it comes four weeks later. Unticking an automatic easier week turns it into a normal week. **Use planned week** undoes your choice.
 
 **Change the distance of a run.** Click or tap any run's distance and type a new one. Only that run changes; the other days keep their suggested distances, and the week's total (and its bar in the chart) updates to match. Changed distances are highlighted, with a ↺ button to go back to the suggestion, and **Use suggested distances** resets the whole week. If you later change the week's planned mileage, only the runs you haven't changed are adjusted. Rest days, race days and cross-training don't have a distance to change.
 
@@ -221,7 +228,7 @@ Volume comes back before intensity: the first recovery week is all easy running,
 **Weekly volume.**
 - Week 1 is your current volume.
 - In base, build and peak, volume rises by 8% a week until it reaches a ceiling: 80% of your peak in base, 95% in build and 100% in peak.
-- Every fourth consecutive training week is an easier week at 75% of the current level.
+- Every fourth consecutive training week is an easier week at 85% of the current level, except during peak: the taper straight after it is the recovery, so peak weeks stay high.
 - Taper weeks run at 85% and then 70% of the current level.
 - Race week is the race distance plus a small amount of easy running.
 - Recovery weeks follow the reverse taper table above.
@@ -492,7 +499,7 @@ npm test                # run the full suite
 npm run test:coverage   # run with a coverage report
 ```
 
-Tests use Node's built-in test runner. The suite has 256 tests and runs in a few seconds.
+Tests use Node's built-in test runner. The suite has 271 tests and runs in a few seconds.
 
 By default the tests use SQLite, so they need nothing installed. To run them against Postgres too, run `npm install` and point `TEST_DATABASE_URL` at a database you don't mind the tests using; each test server creates its own schema and drops it afterwards:
 
@@ -514,6 +521,8 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - races keeping their own taper and recovery when they're close together, and each cycle running recovery, base, build, peak, taper
 - the reverse taper percentages after each distance, settling at base rather than peak, and no hard workouts for about a day per mile raced
 - rest days on both sides of the long run for 3–5 run days, for every long-run day, with a shakeout the day before a race
+- several workouts per day: added workouts, added runs counting toward the week, and nonsense being ignored
+- choosing an easier week, or turning an automatic one into a normal week
 - the weekly strength session: one in each base, build and peak week and none otherwise, never on or the day before the long run for any setup, and moving, skipping or switching it off
 - choosing a phase for a week, including race weeks staying fixed
 - changing a run's distance: only that run changing, totals updating, and rest or race days staying fixed

@@ -246,6 +246,9 @@ describe('strength in the weekly PDF', () => {
     const s = state();
     const text = pdfText(buildWeekPdf({ state: s, exercises: EX, weekIndex: 2, now: NOW })).join('\n');
     assert.match(text, /\+ Strength for runners/);
+    const s2 = state({ weeks: { 2: { extras: { 3: [{ slug: 'easy-run', dist: 6 }] } } } });
+    const t2 = pdfText(buildWeekPdf({ state: s2, exercises: EX, weekIndex: 2, now: NOW })).join('\n');
+    assert.match(t2, /\+ Easy run \(6 km\)/);
     assert.match(text, /3 rounds of: 10 squats/);
   });
 

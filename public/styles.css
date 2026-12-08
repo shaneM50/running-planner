@@ -292,3 +292,33 @@ button.link.danger{color:var(--race)}
 .dangerzone{border-color:color-mix(in srgb, var(--race) 40%, var(--line))}
 .danger-btn{background:var(--race);color:#fff;border-color:var(--race)}
 .danger-btn:hover{background:var(--race);opacity:.9}
+
+/* ---------- several workouts per day ---------- */
+.days li{grid-template-columns:28px 64px 1fr;align-items:start}
+.days li > input[type=checkbox]{margin-top:4px}
+.items{display:grid;gap:4px;min-width:0}
+.item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px}
+.item .ds{min-width:0}
+.item.extra{padding-left:10px;border-left:2px solid var(--line)}
+.rmx{border:none;background:none;padding:2px 6px;color:var(--muted);font-size:1.1rem;line-height:1;min-height:0}
+.rmx:hover{color:var(--race);background:none}
+.addw{justify-self:start;border:none;background:none;padding:2px 0;font-size:.85rem;font-weight:500;color:var(--build);min-height:0}
+.addw:hover{background:none;text-decoration:underline}
+.addlist{display:grid;gap:6px;margin-top:12px;max-height:55vh;overflow:auto}
+.addlist h3{margin:10px 0 2px !important;font-size:1rem}
+.addpick{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;font-weight:400;padding:10px 12px}
+.addpick span{color:var(--muted);font-size:.85rem}
+label.check.easier{margin-top:0;font-size:.88rem;font-weight:500;color:var(--muted);gap:6px}
+label.check.easier input{width:16px;height:16px}
+@media (max-width:640px){
+  .days li{grid-template-columns:24px 44px 1fr;gap:6px}
+  .item.extra{padding-left:6px}
+}
+@media (pointer:coarse){
+  .rmx{padding:8px 10px}
+  .addw{padding:8px 0}
+}
+/* keeps distances lined up whether or not a row has a remove button */
+.rmx,.rmx-spacer{width:26px;flex-shrink:0;text-align:center}
+.rmx-spacer{display:inline-block}
+@media (pointer:coarse){.rmx,.rmx-spacer{width:36px}}

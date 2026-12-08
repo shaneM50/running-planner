@@ -35,6 +35,9 @@ const DIST = { '5K': [5, 3.1], '10K': [10, 6.2], 'Half marathon': [21.1, 13.1], 
  * Roughly one easy day per mile raced: ~2 weeks for a half, ~3–4 for a full.
  */
 const RECOVERY = { '5K': [0.65], '10K': [0.6], 'Half marathon': [0.5, 0.78], 'Marathon': [0.35, 0.55, 0.8], 'Ultra': [0.35, 0.55, 0.8] };
+/** An easier week keeps this share of the current level (a 15% drop). */
+const CUTBACK = 0.85;
+
 /** Where volume settles after recovery: back to base, not back to peak. */
 const RETURN_LEVEL = { A: 0.8, B: 0.9 };
 
@@ -207,16 +210,28 @@ function genPlan(state, { exercises } = {}) {
   }
 
   const base = st.baseVol, peak = Math.max(st.peakVol, base), ui = st.units === 'mi' ? 1 : 0;
-  let level = base, streak = 0, raceLevel = base;
+  // lastVol: the most recent full training week (not an easier week). Tapers
+  // and races are measured from it, so a taper is always below your last peak.
+  let level = base, streak = 0, raceLevel = base, lastVol = base;
   for (const w of weeks) {
     let v;
     if (w.phase === 'base' || w.phase === 'build' || w.phase === 'peak') {
       streak++;
       const ceil = peak * (w.phase === 'base' ? 0.8 : w.phase === 'build' ? 0.95 : 1);
-      if (streak % 4 === 0) { v = level * 0.75; w.cutback = true; }
-      else { v = level; if (level < ceil) level = Math.min(ceil, level * 1.08); else if (level > ceil) level = Math.max(ceil, level * 0.96); }
+      // Every fourth training week is an easier week, except in peak (the
+      // taper straight after is the recovery, so peak weeks stay high).
+      // The runner can override either way for a week: true makes it
+      // easier, false keeps it a normal week.
+      const choice = state.weeks[w.i] && state.weeks[w.i].easier;
+      const auto = streak % 4 === 0 && w.phase !== 'peak';
+      w.autoEasier = auto;
+      const easier = choice === true || choice === false ? choice : auto;
+      if (choice === true || choice === false) w.easierEdited = true;
+      if (easier) { v = level * CUTBACK; w.cutback = true; if (choice === true) streak = 0; } // count afresh from a chosen easier week
+      else { v = level; lastVol = v; if (level < ceil) level = Math.min(ceil, level * 1.08); else if (level > ceil) level = Math.max(ceil, level * 0.96); }
     } else if (w.phase === 'race') {
       streak = 0;
+      level = Math.min(level, lastVol);
       raceLevel = level; // the level you raced off; recovery is measured against it
       v = w.races.reduce((t, x) => t + DIST[x.dist][ui], 0) + level * ({ A: 0.3, B: 0.4, C: 0.6 })[w.races[0].priority];
     } else if (w.phase === 'recovery' && w.recOf) {
@@ -225,7 +240,7 @@ function genPlan(state, { exercises } = {}) {
       if (w.recLast) level = Math.max(base, Math.min(level, raceLevel * RETURN_LEVEL[w.recOf.priority]));
     } else if (w.phase === 'recovery') {
       streak = 0; v = level * (w.factor || 0.6); level = Math.max(base, level * 0.96);
-    } else { streak = 0; v = level * (w.factor || 0.8); }
+    } else { streak = 0; level = Math.min(level, lastVol); v = level * (w.factor || 0.8); }
     w.auto = Math.round(v);
     const o = state.weeks[w.i] && state.weeks[w.i].override;
     w.vol = (o != null && o !== '') ? +o : w.auto;
@@ -234,14 +249,19 @@ function genPlan(state, { exercises } = {}) {
   // Weeks where the runner changed a run's distance add up differently.
   if (exercises) {
     for (const w of weeks) {
-      const d = state.weeks[w.i] && state.weeks[w.i].dist;
-      if (d && Object.keys(d).length) {
-        const sum = sessions(w, { state, plan: weeks, exercises }).reduce((t, x) => t + x.dist, 0);
+      const wd = state.weeks[w.i] || {};
+      if ((wd.dist && Object.keys(wd.dist).length) || (wd.extras && Object.keys(wd.extras).length)) {
+        const sum = sessions(w, { state, plan: weeks, exercises }).reduce((t, x) => t + dayDistance(x), 0);
         w.total = Math.round(sum * 10) / 10;
       }
     }
   }
   return weeks;
+}
+
+/** A day's total distance: its main session plus any extra runs. */
+function dayDistance(day) {
+  return day.dist + (day.extras || []).reduce((t, e) => t + (e.dist || 0), 0);
 }
 
 /** A sentence about what the week is for, including the weeks around races. */
@@ -329,10 +349,25 @@ function sessions(wk, { state, plan, exercises = {} }) {
     if (x.editable && v != null) { x.suggested = x.dist; x.dist = r1(v); x.edited = true; }
   });
 
-  // One strength session a week in base, build and peak weeks, done
-  // alongside a run so mileage and rest days stay the same.
+  // Extra workouts the runner added to a day (a day can have several).
+  // Extra runs have their own distance; other workouts have none.
+  const added = (state.weeks[wk.i] && state.weeks[wk.i].extras) || {};
+  days.forEach((x, k) => {
+    x.extras = (Array.isArray(added[k]) ? added[k] : [])
+      .map((e, j) => ({ e, j }))
+      .filter(({ e }) => e && typeof e.slug === 'string' && (!Object.keys(EX).length || EX[e.slug]) && e.slug !== 'race-day')
+      .map(({ e, j }) => {
+        const cat = (EX[e.slug] && EX[e.slug].category) || catOf(e.slug);
+        const isRun = ['easy', 'long', 'workout', 'recovery'].includes(cat);
+        const n = Number(e.dist);
+        return { slug: e.slug, index: j, isRun, dist: isRun && Number.isFinite(n) && n > 0 && n <= 400 ? r1(n) : 0 };
+      });
+  });
+
+  // One strength session a week in base, build and peak weeks, added to a
+  // day alongside a run so mileage and rest days stay the same.
   const sDay = strengthDay(wk, days, state);
-  if (sDay != null) days[sDay].extra = 'strength';
+  if (sDay != null) days[sDay].extras.unshift({ slug: 'strength', auto: true, isRun: false, dist: 0 });
   return days;
 }
 
@@ -343,8 +378,8 @@ function strengthDay(wk, days, state) {
   const choice = state.weeks[wk.i] && state.weeks[wk.i].strength;
   if (choice === 'none') return null;
   if (!STRENGTH_PHASES.includes(wk.phase)) return null;
-  // Already doing strength as the day's main session? Then it's covered.
-  if (days.some((d) => d.slug === 'strength')) return null;
+  // Already doing strength this week (as a day's session or an added one)? Then it's covered.
+  if (days.some((d) => d.slug === 'strength' || (d.extras || []).some((e) => e.slug === 'strength'))) return null;
   const n = Number(choice);
   if (choice !== undefined && choice !== null && choice !== '' && Number.isInteger(n) && n >= 0 && n < 7) {
     return days[n].slug === 'race-day' ? null : n; // the runner's pick, on any day
@@ -381,6 +416,6 @@ function catOf(slug) {
 return {
   DAY, N, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
   iso, parse, addDays, monday, r1, uid, mod7,
-  defaults, normalize, genPlan, nextGoal, sessions, describeWeek, strengthDay, STRENGTH_PHASES, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
+  defaults, normalize, genPlan, nextGoal, sessions, describeWeek, dayDistance, strengthDay, STRENGTH_PHASES, CUTBACK, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
 };
 });
