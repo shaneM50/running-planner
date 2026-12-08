@@ -158,7 +158,7 @@ function renderWeek() {
         <button class="icon" data-nav="1" aria-label="Next week" ${w.i === N - 1 ? 'disabled' : ''}>›</button>
       </div>
     </div>
-    <p class="wkdesc">${racesTxt ? racesTxt + '. ' : ''}${PH[w.phase].desc}${w.cutback ? ' Volume drops this week so the hard weeks around it pay off.' : ''}</p>
+    <p class="wkdesc">${racesTxt ? racesTxt + '. ' : ''}${esc(P.describeWeek(w))}${w.cutback ? ' Volume drops this week so the hard weeks around it pay off.' : ''}</p>
     <div class="volrow">
       <label class="f">Planned (${U()})<input class="w-num" type="number" min="0" max="400" step="1" id="ov" value="${o ? esc(d.override) : ''}" placeholder="${w.auto}"></label>
       <label class="f">Actually ran (${U()})<input class="w-num" type="number" min="0" max="400" step="0.5" id="act" value="${d.actual != null ? esc(d.actual) : ''}" placeholder="—"></label>
@@ -166,6 +166,7 @@ function renderWeek() {
     </div>
     <ul class="days" id="days"></ul>
     <p class="totalnote small" id="totalNote" role="status"></p>
+    <p class="strengthrow small" id="strengthRow"></p>
     <h3>Notes</h3>
     <textarea id="notes" placeholder="How did the week feel? Niggles, sleep, conditions…">${esc(d.notes || '')}</textarea>`;
   renderDays();
@@ -181,13 +182,29 @@ function renderDays() {
     return `<li>
       ${cat === 'rest' ? '<span></span>' : `<input type="checkbox" data-tick="${k}" ${ticks[k] ? 'checked' : ''} aria-label="Mark ${DN_LONG[k]} done">`}
       <span><span class="dn">${DN[k]}</span><br><span class="dd">${esc(fmt(addDays(w.start, k)))}</span></span>
-      <span class="ds ${cls}"><button class="exlink" data-day="${k}">${esc(label)}</button>${x.swapped ? ' <span class="swapped">swapped</span>' : ''}</span>
+      <span class="ds ${cls}"><button class="exlink" data-day="${k}">${esc(label)}</button>${x.swapped ? ' <span class="swapped">swapped</span>' : ''}${x.extra ? `<br><button class="exlink extra" data-extra="${esc(x.extra)}">+ ${esc(exName(x.extra))}</button>` : ''}</span>
       <span class="dist">${x.editable
         ? `<input class="dayd${x.edited ? ' edited' : ''}" type="number" inputmode="decimal" min="0" max="400" step="0.5" data-dist="${k}" value="${x.dist}" aria-label="Distance on ${DN_LONG[k]} (${U()})" title="${x.edited ? `Suggested: ${x.suggested} ${U()}` : 'Change this run’s distance'}"> <span class="small muted">${U()}</span>${x.edited ? `<button class="undist" data-undist="${k}" aria-label="Use the suggested distance, ${x.suggested} ${U()}" title="Use the suggested ${x.suggested} ${U()}">↺</button>` : ''}`
         : (x.dist ? x.dist + ' <span class="small muted">' + U() + '</span>' : '')}</span>
     </li>`;
   }).join('');
   $('#totalNote').innerHTML = totalNote(w);
+  renderStrengthRow(w, ss);
+}
+
+/** The menu for moving or skipping this week's strength session. */
+function renderStrengthRow(w, ss) {
+  const row = $('#strengthRow');
+  if (!P.STRENGTH_PHASES.includes(w.phase)) { row.innerHTML = ''; return; }
+  const choice = (state.weeks[w.i] || {}).strength;
+  const chosen = choice === undefined || choice === null || choice === '' ? '' : String(choice);
+  const autoState = { ...state, weeks: { ...state.weeks, [w.i]: { ...(state.weeks[w.i] || {}), strength: undefined } } };
+  const autoDay = P.strengthDay(w, P.sessions(w, { state: autoState, plan: PLAN, exercises: EX }).map((d) => ({ ...d, extra: undefined })), autoState);
+  const autoLabel = !state.settings.strength ? 'off in your setup' : autoDay == null ? 'none' : DN_LONG[autoDay];
+  const opts = [`<option value="">Automatic (${autoLabel})</option>`]
+    .concat(DN_LONG.map((n, k) => ss[k].slug === 'race-day' ? '' : `<option value="${k}" ${chosen === String(k) ? 'selected' : ''}>${n}</option>`))
+    .concat([`<option value="none" ${chosen === 'none' ? 'selected' : ''}>No strength this week</option>`]);
+  row.innerHTML = `<label class="strengthpick">Strength session <select id="strengthSel">${opts.join('')}</select></label>`;
 }
 
 function renderRaces() {
@@ -211,7 +228,9 @@ function renderRaces() {
 
 function renderSettings() {
   const st = state.settings;
-  document.querySelectorAll('[data-s]').forEach((el) => { el.value = st[el.dataset.s]; });
+  document.querySelectorAll('[data-s]').forEach((el) => {
+    if (el.type === 'checkbox') el.checked = !!st[el.dataset.s]; else el.value = st[el.dataset.s];
+  });
   document.querySelectorAll('.u').forEach((el) => { el.textContent = st.units; });
 }
 
@@ -683,11 +702,40 @@ $('#pwForm').addEventListener('submit', async (e) => {
   }
 });
 
+// Two steps: the first click asks for confirmation, the second deletes.
+$('#deleteForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = $('#deleteBtn'), err = $('#deleteError');
+  err.textContent = '';
+  if (!f.password.value) { err.textContent = 'Enter your password to confirm.'; return; }
+  if (!btn.dataset.confirm) {
+    btn.dataset.confirm = '1';
+    btn.textContent = 'Yes, delete everything permanently';
+    err.textContent = 'Click again to confirm. Your plan, notes and custom workouts will be gone for good.';
+    return;
+  }
+  btn.disabled = true;
+  try {
+    clearTimeout(saveT); // don't save anything for a deleted account
+    await api('/api/account', { method: 'DELETE', body: { password: f.password.value } });
+    f.reset(); resetDeleteButton();
+    signedOut();
+    authNotice('Your account and all its data have been deleted.');
+  } catch (e2) {
+    if (e2.status === 401) return signedOut();
+    err.textContent = e2.message;
+    resetDeleteButton();
+  } finally { btn.disabled = false; }
+});
+function resetDeleteButton() { const b = $('#deleteBtn'); delete b.dataset.confirm; b.textContent = 'Delete my account'; }
+$('#deleteForm').password.addEventListener('input', () => { if ($('#deleteBtn').dataset.confirm) { resetDeleteButton(); $('#deleteError').textContent = ''; } });
+
 async function startApp(user) {
   me = user;
   $('#auth').hidden = true; $('#app').hidden = false;
   $('#who').textContent = user.email;
   $('#pwForm').email.value = user.email;
+  $('#deleteForm').email.value = user.email;
   renderVerifyBar();
   status('Loading your plan…');
   try {
@@ -726,6 +774,8 @@ $('#week').addEventListener('click', (e) => {
     if (d.dist) { delete d.dist[und.dataset.undist]; if (!Object.keys(d.dist).length) delete d.dist; }
     refresh({ days: true }); save(); return;
   }
+  const extra = e.target.closest('[data-extra]');
+  if (extra) { showExercise(extra.dataset.extra); return; }
   const ex = e.target.closest('[data-day]');
   if (ex) { const k = +ex.dataset.day; showExercise(sessions(PLAN[selected])[k].slug, { week: selected, day: k }); }
 });
@@ -754,6 +804,11 @@ $('#week').addEventListener('input', (e) => {
 });
 $('#week').addEventListener('change', (e) => {
   const el = e.target;
+  if (el.id === 'strengthSel') {
+    const d = wkData(selected);
+    if (el.value === '') delete d.strength; else d.strength = el.value === 'none' ? 'none' : Number(el.value);
+    refresh({ days: true }); save(); return;
+  }
   if (el.id === 'phaseSel') {
     const d = wkData(selected);
     if (el.value) d.phase = el.value; else delete d.phase;
@@ -814,6 +869,7 @@ document.querySelectorAll('[data-s]').forEach((el) => {
         st.units = el.value;
       }
     } else if (k === 'baseVol' || k === 'peakVol') { const v = +el.value; if (!(v > 0)) { el.value = st[k]; return; } st[k] = v; }
+    else if (k === 'strength') st.strength = el.checked;
     else st[k] = +el.value;
     renderSettings(); renderRaces(); refresh({ week: true }); save();
   });

@@ -288,7 +288,7 @@ function buildWeekPdf({ state, exercises, weekIndex, locale, includeNotes = fals
     L.text(wk.races.map((r) => `Race: ${r.name || r.dist}, ${r.dist} (${r.priority} race), ${D.fmt(r.d, { weekday: 'long', day: 'numeric', month: 'long' })}`).join('\n'), { size: 10.5, weight: 'bold', color: C.race });
     L.gap(2);
   }
-  L.text(P.PH[wk.phase].desc + (wk.cutback ? ' Volume drops this week so the hard weeks around it pay off.' : ''), { size: 10, color: C.muted, lineGap: 1.45 });
+  L.text(P.describeWeek(wk) + (wk.cutback ? ' Volume drops this week so the hard weeks around it pay off.' : ''), { size: 10, color: C.muted, lineGap: 1.45 });
   L.gap(14);
 
   // Day by day
@@ -302,7 +302,7 @@ function buildWeekPdf({ state, exercises, weekIndex, locale, includeNotes = fals
       cell: (d) => {
         const cat = exercises[d.slug] ? exercises[d.slug].category : 'easy';
         if (d.slug === 'race-day') return { text: 'Race: ' + d.note, weight: 'bold', color: C.race };
-        return { text: exName(d.slug) + (d.swapped ? ' (changed from plan)' : ''), weight: cat === 'workout' || cat === 'long' ? 'bold' : 'regular', color: cat === 'rest' ? C.muted : C.ink };
+        return { text: exName(d.slug) + (d.swapped ? ' (changed from plan)' : '') + (d.extra ? ` + ${exName(d.extra)}` : ''), weight: cat === 'workout' || cat === 'long' ? 'bold' : 'regular', color: cat === 'rest' ? C.muted : C.ink };
       },
     },
     { title: 'Distance', width: 1.2, align: 'right', cell: (d) => ({ text: d.dist ? fmtVol(d.dist, units) : '' }) },
@@ -315,13 +315,14 @@ function buildWeekPdf({ state, exercises, weekIndex, locale, includeNotes = fals
 
   // Workout details, each distinct workout once, in the order they appear
   const seen = new Set();
-  const details = days.filter((d) => d.slug !== 'rest' && exercises[d.slug] && !seen.has(d.slug) && seen.add(d.slug));
+  const slugsInOrder = days.flatMap((d) => [d.slug, d.extra].filter(Boolean));
+  const details = slugsInOrder.filter((slug) => slug !== 'rest' && exercises[slug] && !seen.has(slug) && seen.add(slug)).map((slug) => ({ slug }));
   if (details.length) {
     L.gap(4);
     L.heading('Workout details', 16);
     details.forEach((d, n) => {
       const e = exercises[d.slug];
-      const when = days.map((x, k) => (x.slug === d.slug ? D.weekday(P.addDays(wk.start, k)) : null)).filter(Boolean).join(', ');
+      const when = days.map((x, k) => (x.slug === d.slug || x.extra === d.slug ? D.weekday(P.addDays(wk.start, k)) : null)).filter(Boolean).join(', ');
       if (n) { L.ensure(60); L.page.line(L.margin, L.y, L.margin + L.width, L.y, { color: C.line, width: 0.5 }); L.gap(12); }
       L.ensure(70);
       L.page.text(L.margin, L.y, e.name, { size: 13, weight: 'bold' });

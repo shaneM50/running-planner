@@ -28,8 +28,28 @@ const CAT_NAMES = {
 // How much of the week's volume each kind of day gets (relative weights).
 const CAT_WEIGHT = { easy: 1, recovery: 1, long: 2.3, workout: 1.4, race: 0, cross: 0, strength: 0, rest: 0 };
 const DIST = { '5K': [5, 3.1], '10K': [10, 6.2], 'Half marathon': [21.1, 13.1], 'Marathon': [42.2, 26.2], 'Ultra': [50, 31] };
+/**
+ * After a race: the reverse taper, as shares of the pre-race level, one per
+ * week. All-out (A) races get the full ramp; controlled-effort (B) races
+ * skip the first, lightest week. C races are training runs: no recovery.
+ * Roughly one easy day per mile raced: ~2 weeks for a half, ~3–4 for a full.
+ */
+const RECOVERY = { '5K': [0.65], '10K': [0.6], 'Half marathon': [0.5, 0.78], 'Marathon': [0.35, 0.55, 0.8], 'Ultra': [0.35, 0.55, 0.8] };
+/** Where volume settles after recovery: back to base, not back to peak. */
+const RETURN_LEVEL = { A: 0.8, B: 0.9 };
+
+function recoveryFactors(r) {
+  if (r.priority === 'C') return [];
+  const a = RECOVERY[r.dist];
+  if (r.priority === 'A') return a;
+  return a.length > 1 ? a.slice(1) : [Math.min(0.85, a[0] + 0.15)];
+}
+
 const TAPER = { '5K': 1, '10K': 1, 'Half marathon': 2, 'Marathon': 2, 'Ultra': 2 };
-const PATTERNS = { 3: [0, -3, -5], 4: [0, -2, -4, -5], 5: [0, -1, -3, -4, -5], 6: [0, -1, -2, -3, -4, -5], 7: [0, -1, -2, -3, -4, -5, -6] };
+// Run days, counted back from the long run (0). Up to 5 days a week there's
+// a rest day on both sides of the long run (-1 and +1, which is -6). Six days
+// keep the rest day after it; seven days have none.
+const PATTERNS = { 3: [0, -3, -5], 4: [0, -2, -4, -5], 5: [0, -2, -3, -4, -5], 6: [0, -1, -2, -3, -4, -5], 7: [0, -1, -2, -3, -4, -5, -6] };
 // Which library workout each phase uses for the long run (L) and quality days (a, b).
 const PHASE_EX = {
   base: { L: 'long-run', a: 'strides', b: 'hill-sprints' },
@@ -59,7 +79,7 @@ const mod7 = (n) => ((n % 7) + 7) % 7;
 /* ---------- state ---------- */
 function defaults(today = new Date()) {
   return {
-    settings: { start: iso(monday(today)), units: 'km', baseVol: 30, peakVol: 65, days: 5, longDay: 6 },
+    settings: { start: iso(monday(today)), units: 'km', baseVol: 30, peakVol: 65, days: 5, longDay: 6, strength: true },
     races: [{ id: uid(), name: 'Spring marathon', date: iso(addDays(monday(today), 7 * 20 + 6)), dist: 'Marathon', priority: 'A' }],
     weeks: {},
   };
@@ -73,6 +93,7 @@ function normalize(s) {
   st.days = Math.min(7, Math.max(3, +st.days || 5));
   st.longDay = mod7(+st.longDay || 0);
   if (!parse(st.start)) st.start = d.settings.start;
+  st.strength = st.strength !== false; // on unless switched off
   if (st.units !== 'mi') st.units = 'km';
   const races = Array.isArray(s.races) ? s.races.filter((r) => r && typeof r === 'object').map((r) => ({
     id: String(r.id || uid()), name: String(r.name || ''), date: String(r.date || ''),
@@ -105,25 +126,75 @@ function genPlan(state, { exercises } = {}) {
   const races = state.races.map((r) => { const d = parse(r.date); return d ? Object.assign({}, r, { d, w: Math.floor((d - start) / DAY / 7) }) : null; })
     .filter((r) => r && r.w >= 0 && r.w < N);
   const rank = { C: 0, B: 1, A: 2 };
-  races.sort((a, b) => rank[a.priority] - rank[b.priority] || a.w - b.w);
-  for (const r of races) {
-    if (r.priority === 'A') {
-      const t = TAPER[r.dist], peakStart = r.w - t - 3, buildStart = peakStart - 8;
-      for (let w = buildStart; w < peakStart; w++) if (ok(w)) { weeks[w].phase = 'build'; weeks[w].factor = null; }
-      for (let w = peakStart; w < r.w - t; w++) if (ok(w)) { weeks[w].phase = 'peak'; weeks[w].factor = null; }
-      const f = t === 2 ? [0.85, 0.7] : [0.75];
-      for (let k = 0; k < t; k++) { const w = r.w - t + k; if (ok(w)) { weeks[w].phase = 'taper'; weeks[w].factor = f[k]; } }
-    } else if (r.priority === 'B') {
-      const w = r.w - 1; if (ok(w) && weeks[w].phase !== 'taper') { weeks[w].phase = 'taper'; weeks[w].factor = 0.85; }
+  races.sort((a, b) => a.w - b.w || rank[b.priority] - rank[a.priority]);
+
+  // Who each week belongs to. An A race's taper, race week, recovery and
+  // first week back are its own: the next race's build can't take them.
+  // B and C race weeks sit inside a build and don't stop it.
+  const owner = Array(N).fill(null); // null | 'A' | 'B' | 'C'
+  const own = (w, who) => { if (ok(w)) owner[w] = who; };
+  const free = (w) => ok(w) && owner[w] === null;
+
+  // 1. Race weeks
+  for (const r of races) weeks[r.w].races.push(r);
+  for (const w of weeks) {
+    if (!w.races.length) continue;
+    w.races.sort((a, b) => rank[b.priority] - rank[a.priority]);
+    w.phase = 'race';
+    own(w.i, w.races[0].priority);
+  }
+  const mainRaces = races.filter((r) => weeks[r.w].races[0] === r); // one per race week
+
+  // 2. Tapers: A races first, so they win over anything else
+  for (const r of mainRaces.filter((x) => x.priority === 'A')) {
+    const t = TAPER[r.dist], f = t === 2 ? [0.85, 0.7] : [0.75];
+    for (let k = 0; k < t; k++) {
+      const w = r.w - t + k;
+      if (ok(w) && owner[w] !== 'A') { weeks[w].phase = 'taper'; weeks[w].factor = f[k]; own(w, 'A'); }
     }
   }
-  for (const r of races) {
-    const n = r.priority === 'C' ? 0 : (r.priority === 'A' && (r.dist === 'Marathon' || r.dist === 'Ultra')) ? 2 : 1;
-    const f = [0.55, 0.75];
-    for (let k = 0; k < n; k++) { const w = r.w + 1 + k; if (ok(w)) { weeks[w].phase = 'recovery'; weeks[w].factor = f[k]; } }
+  for (const r of mainRaces.filter((x) => x.priority === 'B')) {
+    const w = r.w - 1;
+    if (free(w)) { weeks[w].phase = 'taper'; weeks[w].factor = 0.85; own(w, 'B'); }
   }
-  for (const r of races) weeks[r.w].races.push(r);
-  for (const w of weeks) if (w.races.length) { w.races.sort((a, b) => rank[b.priority] - rank[a.priority]); w.phase = 'race'; }
+
+  // 3. Reverse taper after each race, then (after A races) a first week back at base
+  for (const r of mainRaces) {
+    const f = recoveryFactors(r);
+    let w = r.w + 1, k = 0;
+    for (; k < f.length && free(w); k++, w++) {
+      Object.assign(weeks[w], { phase: 'recovery', factor: f[k], recIdx: k, recOf: r, recLast: k === f.length - 1 });
+      own(w, r.priority);
+    }
+    if (k && k < f.length) weeks[w - 1].recLast = true; // cut short by the next race
+    if (r.priority === 'A' && k && free(w)) { weeks[w].returnWeek = true; own(w, 'A'); }
+  }
+
+  // 4. Build and peak, counting back from each A race's taper through the
+  //    weeks that are still free, and stopping at the previous A race's weeks.
+  //    Close races get a shorter build; there's always some base first.
+  for (const r of mainRaces.filter((x) => x.priority === 'A')) {
+    const taperStart = r.w - TAPER[r.dist];
+    const span = [];
+    let hitPrev = false;
+    for (let w = taperStart - 1; w >= 0; w--) {
+      if (owner[w] === 'A') { hitPrev = true; break; }
+      if (owner[w] === null) span.push(w); // B/C weeks inside the build keep their phase
+    }
+    let peakN, buildN;
+    if (hitPrev) {
+      // Between two A races: recovery and base come first, then a shorter cycle.
+      const available = span.length - (span.length >= 8 ? 1 : 0); // a second base week when there's room
+      peakN = available >= 9 ? 3 : available >= 6 ? 2 : available >= 3 ? 1 : 0;
+      buildN = Math.min(8, available - peakN);
+    } else {
+      // The first race: up to 3 peak and 8 build weeks, as much as fits.
+      peakN = Math.min(3, span.length);
+      buildN = Math.min(8, span.length - peakN);
+    }
+    span.slice(0, peakN).forEach((w) => { weeks[w].phase = 'peak'; owner[w] = 'A'; });
+    span.slice(peakN, peakN + buildN).forEach((w) => { weeks[w].phase = 'build'; owner[w] = 'A'; });
+  }
 
   // Phases the runner chose for particular weeks. Race weeks always stay race weeks.
   for (const w of weeks) {
@@ -136,7 +207,7 @@ function genPlan(state, { exercises } = {}) {
   }
 
   const base = st.baseVol, peak = Math.max(st.peakVol, base), ui = st.units === 'mi' ? 1 : 0;
-  let level = base, streak = 0;
+  let level = base, streak = 0, raceLevel = base;
   for (const w of weeks) {
     let v;
     if (w.phase === 'base' || w.phase === 'build' || w.phase === 'peak') {
@@ -146,7 +217,12 @@ function genPlan(state, { exercises } = {}) {
       else { v = level; if (level < ceil) level = Math.min(ceil, level * 1.08); else if (level > ceil) level = Math.max(ceil, level * 0.96); }
     } else if (w.phase === 'race') {
       streak = 0;
+      raceLevel = level; // the level you raced off; recovery is measured against it
       v = w.races.reduce((t, x) => t + DIST[x.dist][ui], 0) + level * ({ A: 0.3, B: 0.4, C: 0.6 })[w.races[0].priority];
+    } else if (w.phase === 'recovery' && w.recOf) {
+      // Reverse taper: a share of the pre-race level, then settle back at base.
+      streak = 0; v = raceLevel * w.factor;
+      if (w.recLast) level = Math.max(base, Math.min(level, raceLevel * RETURN_LEVEL[w.recOf.priority]));
     } else if (w.phase === 'recovery') {
       streak = 0; v = level * (w.factor || 0.6); level = Math.max(base, level * 0.96);
     } else { streak = 0; v = level * (w.factor || 0.8); }
@@ -166,6 +242,22 @@ function genPlan(state, { exercises } = {}) {
     }
   }
   return weeks;
+}
+
+/** A sentence about what the week is for, including the weeks around races. */
+function describeWeek(w) {
+  const listen = ' Hold back if you notice lingering soreness, heavy legs on easy runs, a raised resting heart rate, poor sleep, or a pain that doesn’t ease as you run.';
+  if (w.phase === 'recovery' && w.recOf) {
+    const pct = Math.round(w.factor * 100);
+    if (!(w.recIdx > 0)) {
+      return `Recovery after ${w.recOf.name || w.recOf.dist}: about ${pct}% of your pre-race volume, all easy. Take a day or two off or cross-train right after the race, then do short, easy runs. No hard workouts yet.` + listen;
+    }
+    return `Reverse taper: volume builds back gradually, to about ${pct}% of your pre-race level. Still mostly easy; strides are fine late in the week, but no hard workouts yet.` + listen;
+  }
+  if (w.returnWeek && w.phase === 'base') {
+    return 'Back to base volume after the race, not back to peak, with one light workout. Bring volume back first and intensity after it: stacking both too soon is where most post-race injuries come from.' + listen;
+  }
+  return PH[w.phase].desc;
 }
 
 function nextGoal(plan, i) {
@@ -189,7 +281,8 @@ function sessions(wk, { state, plan, exercises = {} }) {
     run.add(raceDay);
     days.forEach((x) => { if (x.slug !== 'rest') x.w = 0.7; });
     const before = mod7(raceDay - 1);
-    if (run.has(before) && before < raceDay) days[before] = { slug: 'shakeout', w: 0.4 };
+    // A short shakeout the day before the race, even if that's normally a rest day.
+    if (before < raceDay) { run.add(before); days[before] = { slug: 'shakeout', w: 0.4 }; }
     const sh = pick(mod7(raceDay - 4));
     if (sh != null && sh < raceDay) days[sh] = { slug: 'race-week-sharpener', w: 0.9 };
     for (let d = raceDay + 1; d < 7; d++) if (days[d].slug !== 'rest') days[d] = { slug: 'recovery-run', w: 0.5 };
@@ -199,10 +292,17 @@ function sessions(wk, { state, plan, exercises = {} }) {
     }
   } else {
     const q1 = pick(mod7(L - 3)), q2 = st.days >= 5 ? pick(mod7(L - 5)) : null;
-    const P = ph === 'peak' ? PEAK_EX[gd] : PHASE_EX[ph];
-    days[L] = { slug: wk.cutback && ph !== 'recovery' ? 'long-run-short' : P.L, w: ph === 'recovery' ? 1.4 : 2.3 };
-    if (ph === 'recovery') run.forEach((d) => { if (d !== L) days[d] = { slug: 'recovery-run', w: 1 }; });
-    if (P.a && q1 != null) days[q1] = { slug: P.a, w: 1.4 };
+    // After a race, volume comes back before intensity: the first recovery
+    // week is all easy, later ones add strides, and the first week back at
+    // base has one light workout before normal training resumes.
+    const firstRecovery = ph === 'recovery' && !(wk.recIdx > 0);
+    const P = ph === 'peak' ? PEAK_EX[gd]
+      : ph === 'recovery' && wk.recIdx > 0 ? { L: 'long-run', a: 'strides', b: null }
+      : ph === 'base' && wk.returnWeek ? { L: 'long-run', a: 'fartlek', b: null }
+      : PHASE_EX[ph];
+    days[L] = { slug: wk.cutback && ph !== 'recovery' ? 'long-run-short' : P.L, w: firstRecovery ? 1.4 : ph === 'recovery' ? 1.8 : 2.3 };
+    if (firstRecovery) run.forEach((d) => { if (d !== L) days[d] = { slug: 'recovery-run', w: 1 }; });
+    if (P.a && q1 != null) days[q1] = { slug: P.a, w: ph === 'recovery' ? 1.1 : 1.4 };
     if (P.b && q2 != null && !wk.cutback) days[q2] = { slug: P.b, w: 1.3 };
   }
 
@@ -228,13 +328,59 @@ function sessions(wk, { state, plan, exercises = {} }) {
     const v = dayEdit(state, wk.i, k);
     if (x.editable && v != null) { x.suggested = x.dist; x.dist = r1(v); x.edited = true; }
   });
+
+  // One strength session a week in base, build and peak weeks, done
+  // alongside a run so mileage and rest days stay the same.
+  const sDay = strengthDay(wk, days, state);
+  if (sDay != null) days[sDay].extra = 'strength';
   return days;
+}
+
+const STRENGTH_PHASES = ['base', 'build', 'peak'];
+
+/** Which day gets the week's strength session, or null for none. */
+function strengthDay(wk, days, state) {
+  const choice = state.weeks[wk.i] && state.weeks[wk.i].strength;
+  if (choice === 'none') return null;
+  if (!STRENGTH_PHASES.includes(wk.phase)) return null;
+  // Already doing strength as the day's main session? Then it's covered.
+  if (days.some((d) => d.slug === 'strength')) return null;
+  const n = Number(choice);
+  if (choice !== undefined && choice !== null && choice !== '' && Number.isInteger(n) && n >= 0 && n < 7) {
+    return days[n].slug === 'race-day' ? null : n; // the runner's pick, on any day
+  }
+  if (state.settings.strength === false) return null;
+  const L = state.settings.longDay;
+  const isEasy = (k) => days[k].slug === 'easy-run' || days[k].slug === 'strides' || days[k].slug === 'hill-sprints';
+  // Best: after an easy run early in the week, away from the long run and
+  // not the day before a workout or the long run, so hard days stay fresh.
+  const order = [2, 3, 4, 1, 5].map((o) => mod7(L + o)); // counting on from the long run
+  const dayBefore = (k) => days[mod7(k + 1)];
+  const restBeforeHard = (k) => dayBefore(k).slug === 'rest' || !['workout', 'long'].includes(catOf(dayBefore(k).slug));
+  for (const k of order) if (isEasy(k) && restBeforeHard(k)) return k;
+  // Otherwise pair it with a workout: strength on a hard day keeps easy days easy.
+  for (const k of order) if (catOf(days[k].slug) === 'workout' && restBeforeHard(k)) return k;
+  for (const k of order) if (isEasy(k)) return k;
+  for (const k of order) if (days[k].slug === 'rest') return k;
+  return null;
+}
+
+/** Category of a built-in session, without needing the library loaded. */
+function catOf(slug) {
+  if (slug === 'rest') return 'rest';
+  if (slug === 'race-day') return 'race';
+  if (/^long-run/.test(slug)) return 'long';
+  if (['easy-run', 'strides', 'hill-sprints', 'shakeout'].includes(slug)) return 'easy';
+  if (slug === 'recovery-run') return 'recovery';
+  if (slug === 'cross-training') return 'cross';
+  if (slug === 'strength') return 'strength';
+  return 'workout';
 }
 
 
 return {
   DAY, N, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
   iso, parse, addDays, monday, r1, uid, mod7,
-  defaults, normalize, genPlan, nextGoal, sessions, EDITABLE_PHASES,
+  defaults, normalize, genPlan, nextGoal, sessions, describeWeek, strengthDay, STRENGTH_PHASES, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
 };
 });

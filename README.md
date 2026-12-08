@@ -28,7 +28,8 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 
 - **A year at a glance.** A chart of all 52 weeks shows planned mileage as bars, coloured by training phase. It also marks your races, today's week, and what you actually ran.
 - **Plans built around your races.** A races get a full build, peak and taper. B races get a short taper. C races are treated as training runs. Recovery weeks follow automatically.
-- **Sensible progression.** Mileage rises incrementally each week, with an easier week every fourth week. It levels off at your chosen peak.
+- **Sensible progression.** Mileage rises about 8% a week, with an easier week every fourth week. It levels off at your chosen peak.
+- **A weekly strength session** in base, build and peak weeks, alongside an easy run, so it doesn't change your mileage.
 - **Day-by-day sessions.** Each week is split into runs based on how many days you run and which day you do your long run. Workouts change with the phase: strides and hills in base, tempo and intervals in build, race-pace work in peak, sharpeners in the taper.
 - **Workout library.** 27 built-in workouts, each with a summary, purpose, step-by-step instructions, effort guide and tips. Add your own or copy and customise a built-in one.
 - **Swap any day.** Replace a planned workout with anything from the library. The week's distance is rebalanced across the other days.
@@ -61,8 +62,9 @@ In the **Your setup** panel:
 | **Units** | Kilometres or miles. Switching converts everything, including your logged mileage. |
 | **Current weekly volume** | What you run in a typical week right now. Week 1 starts here. |
 | **Peak weekly volume** | The most you want to run in your biggest weeks. |
-| **Run days per week** | 3 to 7. Controls how many runs each week has. |
+| **Run days per week** | 3 to 7. Controls how many runs each week has. Up to 5 keeps a rest day either side of the long run. |
 | **Long run day** | Which day your long run falls on. Workouts and rest days are arranged around it. |
+| **Add a strength session each week** | On by default. Adds one strength session to base, build and peak weeks. |
 
 Changing these updates every week you haven't set by hand. Changing the **start date** clears weekly edits such as overrides, ticks, notes and swaps. This is because every week moves to a different date.
 
@@ -74,7 +76,7 @@ A new plan includes a sample spring marathon so you can see how a plan looks. Ed
 - **Date**
 - **Distance:** 5K, 10K, half marathon, marathon or ultra
 - **Priority:**
-  - **A:** your main goal races. The plan builds towards these with roughly 8 weeks of build, 3 weeks of peak, a taper of 1 or 2 weeks, then recovery.
+  - **A:** your main goal races. The plan builds towards these with roughly 8 weeks of build, 3 weeks of peak, a taper of 1 week (2 for marathons and ultras), then recovery.
   - **B:** races you want to run well but not build the year around. They get a lighter week beforehand and a recovery week after.
   - **C:** training races. The race week is adjusted to fit the race in, but nothing else changes.
 
@@ -108,6 +110,8 @@ The week panel shows:
 - **Notes** for anything worth remembering: niggles, sleep, weather, how a session felt.
 
 **Change the phase of a week.** The coloured phase label under the week's title is a menu. Choose a different phase, for example **Recovery** when you're ill or travelling, or **Build** to start harder work earlier. The week's mileage and workouts change to match, and the weeks after it carry on from there. **Use planned phase** puts it back. Race weeks can't be changed this way; move or remove the race instead.
+
+**Strength training.** Base, build and peak weeks include one strength session ("Strength for runners": squats, lunges, calf raises, core). It's shown as **+ Strength for runners** under one of that day's runs; click it for the full routine. It goes on an easy-run day early in the week, away from the long run and never the day before a workout or the long run. If no easy day fits, it's paired with a workout, since strength on a hard day keeps easy days easy. Taper, race and recovery weeks don't have one. Use the **Strength session** menu under the days to move it to another day or skip it for that week, or switch it off for the whole plan in **Your setup**.
 
 **Change the distance of a run.** Click or tap any run's distance and type a new one. Only that run changes; the other days keep their suggested distances, and the week's total (and its bar in the chart) updates to match. Changed distances are highlighted, with a ↺ button to go back to the suggestion, and **Use suggested distances** resets the whole week. If you later change the week's planned mileage, only the runs you haven't changed are adjusted. Rest days, race days and cross-training don't have a distance to change.
 
@@ -166,6 +170,7 @@ Everything works the same on a phone:
 The **Account** tab shows the email you're signed in with and whether it's confirmed, and lets you:
 
 - **Change your email address.** We send a link to the new address. Until you click it, you keep signing in with your current address, so a typo can't lock you out. Once confirmed, you sign in with the new address and the old one gets an email saying it was changed. **Cancel the change** stops a change that's waiting.
+- **Delete your account.** Enter your password and confirm. This permanently removes your account, plan, notes and custom workouts, and signs you out everywhere. Export any PDFs you want to keep first. Afterwards, the same email address can sign up again from scratch.
 - **Change your password.** Enter your current password and the new one twice. Your other devices are signed out, and you get an email saying the password was changed.
 
 ### Forgot your password?
@@ -189,7 +194,29 @@ Every change saves automatically a moment after you make it. The status line und
 
 The training logic lives in `public/plan.js`. It runs in the browser, so the plan updates instantly as you edit.
 
-**Phases.** The plan works backwards from each A race. Race week comes first, then the taper before it. Before that come 3 weeks of peak and 8 weeks of build. Each B race gets a single lighter week before it. Recovery follows each race: 2 weeks after an A marathon or ultra, 1 week after other A and B races, and none after a C race. Any week not claimed by a race block is base. When race blocks overlap, A races take priority, and race weeks always stay race weeks.
+**Phases.** The plan works backwards from each A race: race week, the taper before it (1 week for a 5K or 10K, 2 for longer races), and before that up to 3 weeks of peak and 8 of build. Each B race gets a single lighter week before it. After each race comes a reverse taper (below), and after an A race, a first week back at base.
+
+Each race keeps its own taper, race week and recovery: a later race's build can't take them over. When A races are close together, the build in between gets shorter instead. With races about 3 months apart, each cycle looks like this:
+
+1. 1–2 weeks of recovery and reverse taper (3 after a marathon or ultra)
+2. 1–2 weeks of base, mostly easy, with one light workout in the first week back
+3. 6–7 weeks of progressive build and peak
+4. 2 weeks of taper into the race
+
+B and C races sit inside a build without interrupting it. Any week not claimed by a race block is base, and race weeks always stay race weeks.
+
+**After a race: the reverse taper.** Volume ramps back up over a few weeks, roughly mirroring the taper, because muscles, tendons and the immune system are still recovering after the soreness fades:
+
+| Race | Week 1 | Week 2 | Week 3 | Then |
+| --- | --- | --- | --- | --- |
+| 5K | 65% | | | base |
+| 10K | 60% | | | base |
+| Half marathon | 50% | 78% | | base |
+| Marathon, ultra | 35% | 55% | 80% | base |
+
+Percentages are of the level you raced off. "Base" means 80% of that level, not back to peak: a peak is the top of a build, not somewhere to live all year. From there, volume climbs again by about 8% a week. B races are run at a controlled effort, so they skip the first, lightest week, and settle at 90%. C races are training runs with no recovery.
+
+Volume comes back before intensity: the first recovery week is all easy running, later recovery weeks allow strides, and the first week back at base has one light workout (a fartlek). That keeps hard efforts away for roughly a day per mile raced, about 2 weeks after a half and 3–4 after a marathon. The week's description in the app lists the signs to hold back for: lingering soreness, heavy legs on easy runs, a raised resting heart rate, poor sleep, or a pain that doesn't ease as you run. To give yourself more time, change the next week's phase to Recovery.
 
 **Weekly volume.**
 - Week 1 is your current volume.
@@ -197,9 +224,9 @@ The training logic lives in `public/plan.js`. It runs in the browser, so the pla
 - Every fourth consecutive training week is an easier week at 75% of the current level.
 - Taper weeks run at 85% and then 70% of the current level.
 - Race week is the race distance plus a small amount of easy running.
-- Recovery weeks run at 55% and then 75% of the current level.
+- Recovery weeks follow the reverse taper table above.
 
-**Daily sessions.** Run days are arranged backwards from your long run day, with a rest day after the long run when you run fewer than 7 days. The main workout falls about 3 days before the long run. A second workout falls about 5 days before it when you run 5 or more days a week and it isn't an easier week.
+**Daily sessions.** Run days are arranged backwards from your long run day. With up to 5 run days a week, the days before and after the long run are always rest days; with 6, the day after it is; with 7 there's no rest day. The one exception is race week, which has a short shakeout run the day before the race. The main workout falls about 3 days before the long run. A second workout falls about 5 days before it when you run 5 or more days a week and it isn't an easier week.
 
 Distance is shared out by weight:
 
@@ -465,7 +492,7 @@ npm test                # run the full suite
 npm run test:coverage   # run with a coverage report
 ```
 
-Tests use Node's built-in test runner. The suite has 220 tests and runs in a few seconds.
+Tests use Node's built-in test runner. The suite has 253 tests and runs in a few seconds.
 
 By default the tests use SQLite, so they need nothing installed. To run them against Postgres too, run `npm install` and point `TEST_DATABASE_URL` at a database you don't mind the tests using; each test server creates its own schema and drops it afterwards:
 
@@ -484,6 +511,10 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - daily sessions adding up to the week for every combination of run days and long-run day
 - the right workouts for each phase and race distance
 - workout swaps
+- races keeping their own taper and recovery when they're close together, and each cycle running recovery, base, build, peak, taper
+- the reverse taper percentages after each distance, settling at base rather than peak, and no hard workouts for about a day per mile raced
+- rest days on both sides of the long run for 3–5 run days, for every long-run day, with a shakeout the day before a race
+- the weekly strength session: one in each base, build and peak week and none otherwise, never on or the day before the long run for any setup, and moving, skipping or switching it off
 - choosing a phase for a week, including race weeks staying fixed
 - changing a run's distance: only that run changing, totals updating, and rest or race days staying fixed
 - that every workout the planner uses exists in the library
@@ -529,6 +560,7 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - closing sign-ups, rate limiting and cookie settings
 - security headers and blocking attempts to read files outside `public/`
 - database restarts
+- deleting an account: password required, all of its data removed, other accounts untouched, and the email free to sign up again
 - PDF downloads: sign-in required, saving first, file names, week numbers, notes, and other users' workouts never appearing in your PDF
 
 The plan tests depend on dates, so time zone matters. To run them in a specific time zone:
@@ -617,6 +649,7 @@ A `user` looks like `{ id, email, emailVerified, pendingEmail }`. `email` is the
 | `POST` | `/api/password/reset/check` | `{ token }` | `{ valid }` (no sign-in needed) |
 | `POST` | `/api/password/reset` | `{ token, password }` | `{ user }` and a session cookie (no sign-in needed) |
 | `POST` | `/api/password/change` | `{ current, password }` | `{ ok: true }` |
+| `DELETE` | `/api/account` | `{ password }` | `{ ok: true }`; deletes the account and all its data, and clears the cookie |
 | `POST` | `/api/email` | `{ email }`: start changing to a new address (send the current one to cancel) | `{ user }` |
 | `POST` | `/api/email/resend` | `{}` | `{ ok: true, email }`: resends the confirmation link |
 | `POST` | `/api/email/verify` | `{ token }` | `{ ok: true, email }` (no sign-in needed) |
