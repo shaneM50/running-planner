@@ -408,6 +408,21 @@ async function createApp({
     sendJson(res, 200, { ok: true });
   });
 
+  /* ---------- deleting the account ---------- */
+  // Asks for the password again so a session left open on someone else's
+  // device can't wipe the account. Deleting the user row removes their
+  // sessions, links, plan and custom workouts too (foreign keys cascade).
+  route('DELETE', /^\/api\/account$/, async (req, res, { user }) => {
+    checkRate(req);
+    const body = await readJson(req);
+    const password = typeof body.password === 'string' ? body.password : '';
+    const row = await db.get('SELECT pass_hash, salt FROM users WHERE id = ?', [user.id]);
+    if (!row || !(await passwordMatches(row, password))) throw new HttpError(400, 'That password isn’t right');
+    await db.run('DELETE FROM users WHERE id = ?', [user.id]);
+    queueMail({ to: user.email, ...templates.accountDeleted({ email: user.email }) });
+    sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
+  });
+
   /* ---------- email address ---------- */
   // Changing the address: the new one must be confirmed before it replaces
   // the old one, so a typo can't lock anyone out.

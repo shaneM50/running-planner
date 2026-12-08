@@ -509,3 +509,69 @@ describe('PDF exports', () => {
     assert.match(pdfText(r.buf).join('\n'), /Monday/);
   });
 });
+
+describe('deleting your account', () => {
+  async function userWithData() {
+    const c = await signedIn(srv.base);
+    await c.put('/api/plan', { data: { settings: { units: 'km' }, races: [], weeks: { 1: { notes: 'mine' } } } });
+    const { slug } = (await c.post('/api/exercises', newWorkout())).json.exercise;
+    await client(srv.base).post('/api/password/forgot', { email: c.user.email }); // leaves a reset token
+    return Object.assign(c, { slug });
+  }
+
+  test('needs your password', async () => {
+    const c = await userWithData();
+    for (const password of [undefined, '', 'wrong password']) {
+      const r = await c.request('DELETE', '/api/account', { body: { password } });
+      assert.equal(r.status, 400, String(password));
+      assert.match(r.json.error, /password/);
+    }
+    assert.equal((await c.get('/api/plan')).status, 200, 'still there');
+  });
+
+  test('needs a session', async () => {
+    assert.equal((await client(srv.base).request('DELETE', '/api/account', { body: { password: 'x' } })).status, 401);
+  });
+
+  test('removes the account and everything in it, and signs you out everywhere', async () => {
+    const c = await userWithData();
+    const other = client(srv.base);
+    await other.post('/api/login', { email: c.user.email, password: 'correct horse' });
+    const r = await c.request('DELETE', '/api/account', { body: { password: 'correct horse' } });
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('set-cookie'), /sid=;.*Max-Age=0/);
+    assert.equal((await c.get('/api/plan')).status, 401);
+    assert.equal((await other.get('/api/plan')).status, 401, 'other devices signed out');
+    for (const [table, col] of [['users', 'id'], ['sessions', 'user_id'], ['plans', 'user_id'], ['tokens', 'user_id'], ['exercises', 'owner_id']]) {
+      const { n } = await srv.db.get(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col} = ?`, [c.user.id]);
+      assert.equal(n, 0, `${table} still has rows`);
+    }
+    assert.equal((await client(srv.base).post('/api/login', { email: c.user.email, password: 'correct horse' })).status, 401);
+    const mail = await srv.lastMailTo(c.user.email);
+    assert.equal(mail.subject, 'Your account was deleted');
+  });
+
+  test('leaves other people’s accounts alone', async () => {
+    const a = await userWithData();
+    const b = await userWithData();
+    await a.request('DELETE', '/api/account', { body: { password: 'correct horse' } });
+    assert.deepEqual((await b.get('/api/plan')).json.data.weeks, { 1: { notes: 'mine' } });
+    assert.equal((await b.get('/api/exercises/' + b.slug)).status, 200);
+  });
+
+  test('the email can sign up again afterwards, starting fresh', async () => {
+    const c = await userWithData();
+    await c.request('DELETE', '/api/account', { body: { password: 'correct horse' } });
+    const again = client(srv.base);
+    assert.equal((await again.post('/api/register', { email: c.user.email, password: 'a new password' })).status, 201);
+    assert.equal((await again.get('/api/plan')).json.data, null);
+    assert.ok(!(await again.get('/api/exercises')).json.exercises.some((e) => e.custom));
+  });
+
+  test('built-in workouts are untouched', async () => {
+    const c = await userWithData();
+    await c.request('DELETE', '/api/account', { body: { password: 'correct horse' } });
+    const { n } = await srv.db.get('SELECT COUNT(*) AS n FROM exercises WHERE owner_id IS NULL');
+    assert.equal(n, SEED.length);
+  });
+});

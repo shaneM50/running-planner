@@ -21,7 +21,7 @@ This guide takes you from the code on your computer to a live website that keeps
 | **GitHub** | Stores the code and runs the tests on every push | Free |
 | **Neon** | Keeps the data: accounts, plans, notes, custom workouts | Free plan |
 | **Render** | Runs the app and serves the website | Free plan |
-| **An email provider** (optional at first) | Sends password reset and confirmation emails | Free tiers available |
+| **Resend or Brevo** (optional at first) | Sends password reset and confirmation emails | Free plans available |
 
 It takes about 30–45 minutes the first time.
 
@@ -78,7 +78,7 @@ You need:
 - **A Render account.** Sign up free at [render.com](https://render.com). Signing up with GitHub makes connecting them easiest. No payment card needed for the free plan.
 - **Git** on your computer. Check with `git --version`. If it's missing, install it from [git-scm.com](https://git-scm.com/downloads).
 - **Node.js 22.13 or newer**, to run the tests locally. Check with `node --version`. See the README if you need to install it.
-- **An email provider account** for password reset emails. You can add this at the end; see [Part 5](#part-5-set-up-email).
+- **A Resend or Brevo account** for password reset emails (both have free plans). You can add this at the end; see [Part 5](#part-5-set-up-email).
 
 ---
 
@@ -206,7 +206,7 @@ The repository includes a `render.yaml` file (a "Blueprint") that tells Render e
 4. Render asks for the settings marked as secret in the file:
    - **`DATABASE_URL`**: paste your Neon connection string from Part 2.
    - **`APP_URL`**: enter `https://running-planner.onrender.com`. If that name turns out to be taken, you'll fix this in step 3.
-   - **`MAIL_FROM`, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`**: leave these blank for now. Until they're set, emails are printed in the app's log instead of sent. [Part 5](#part-5-set-up-email) covers setting them up.
+   - **`MAIL_FROM`, `RESEND_API_KEY`, `BREVO_API_KEY`**: leave these blank for now. Until they're set, emails are printed in the app's log instead of sent. [Part 5](#part-5-set-up-email) covers setting them up.
 5. Click **Apply** (or **Deploy Blueprint**). Render creates the service and starts the first deploy.
 
 ### 2. Watch the first deploy
@@ -216,9 +216,10 @@ The repository includes a `render.yaml` file (a "Blueprint") that tells Render e
    ```
    Running planner on http://localhost:10000
    Database: Postgres (DATABASE_URL)
-   Email: no SMTP_HOST set, so emails are printed here instead of sent
+   Email: printed to this log (no email provider set up)
+   Warning: emails, including password reset links, are NOT being sent, only printed here. ...
    ```
-   Render runs the app on its own internal port; that's expected. If the second line says `SQLite file` instead, `DATABASE_URL` isn't set; see [Troubleshooting](#troubleshooting).
+   Render runs the app on its own internal port; that's expected. The email warning goes away once you've done [Part 5](#part-5-set-up-email). If the second line says `SQLite file` instead, `DATABASE_URL` isn't set; see [Troubleshooting](#troubleshooting).
 3. When the status at the top says **Live**, click the address under the service name (something like `https://running-planner.onrender.com`). The sign-in page should appear.
 4. Optional check: add `/healthz` to the address. It should show `{"ok":true}`.
 
@@ -238,7 +239,7 @@ If you later add your own domain (under **Settings → Custom Domains**), update
 
 Open your site, choose **Create an account**, and sign up.
 
-While email isn't set up yet, the confirmation email is printed in the service's **Logs**. Look for `----- Email (not sent: no SMTP server configured) -----` and copy the link from there into your browser to confirm your address.
+While email isn't set up yet, the confirmation email is printed in the service's **Logs**. Look for `----- Email (not sent: no email provider configured) -----` and copy the link from there into your browser to confirm your address.
 
 **Running it just for yourself?** Once your account exists, go to **Environment**, add `ALLOW_SIGNUP` with the value `false`, and save. Nobody else can create an account after that.
 
@@ -314,30 +315,56 @@ GitHub shows a link to open a pull request. The tests run on it. When they pass,
 
 ## Part 5: Set up email
 
-Until email is set up, password reset and confirmation emails only appear in Render's logs. To send real emails:
+Until email is set up, password reset and confirmation emails only appear in Render's logs, and the log warns you about it.
 
-1. **Sign up with an email provider** and verify your sending domain with them. They'll give you a couple of DNS records (SPF and DKIM) to add wherever your domain is registered. Without a verified domain, emails often land in spam or are rejected. If you don't have a domain, Gmail with an app password works for low volumes.
-2. **Find your provider's SMTP settings.** The README's [Setting up email](README.md#setting-up-email) section lists them for common providers.
-3. **In Render, open Environment** and set:
+**Render's free plan blocks SMTP**, the usual way apps send email, so the app sends through an email provider's **web API** instead, which works over ordinary HTTPS. It supports two providers: Resend and Brevo. Resend is the quickest to set up.
 
-   | Setting | Example |
+### Option 1: Resend, without a domain (quickest; only emails you)
+
+If you're the only person using the planner, this takes five minutes and needs no domain:
+
+1. Sign up at [resend.com](https://resend.com), using **the same email address you sign in to the planner with**.
+2. In Resend, go to **API Keys**, create a key with **Sending access**, and copy it (it starts with `re_`).
+3. In Render, open your service's **Environment** and set:
+
+   | Setting | Value |
    | --- | --- |
-   | `MAIL_FROM` | `Running planner <no-reply@yourdomain.com>` |
-   | `SMTP_HOST` | `smtp.resend.com` |
-   | `SMTP_PORT` | `587` (already set) |
-   | `SMTP_USER` | `resend` |
-   | `SMTP_PASS` | your API key or SMTP password |
+   | `RESEND_API_KEY` | your key |
+   | `MAIL_FROM` | `Running planner <onboarding@resend.dev>` |
 
-4. **Save.** Render redeploys. The log should now say `Email: sending through smtp...`.
-5. **Test it:** sign out, choose **Forgot your password?**, and enter your email. The email should arrive within a minute. If it doesn't, check the log for a line starting `Email to ... failed`, which says what went wrong.
+4. Save. Render redeploys.
 
-Like `DATABASE_URL`, these values are stored in Render, not in your code, so your passwords and API keys never end up on GitHub.
+The catch: with the `onboarding@resend.dev` sender, Resend only delivers to the email address of your Resend account. Emails to anyone else are refused, and the log says so. That's fine for a personal app; for others to use it, see option 2.
+
+### Option 2: Resend with your own domain (emails anyone)
+
+1. Do steps 1 and 2 above (any email address is fine for the Resend account).
+2. In Resend, go to **Domains**, add your domain, and add the DNS records it shows at wherever your domain is registered. Wait until Resend shows the domain as verified.
+3. In Render, set `RESEND_API_KEY` to your key and `MAIL_FROM` to an address on your domain, for example `Running planner <no-reply@yourdomain.com>`. The address doesn't need to be a real mailbox.
+4. Save. Render redeploys.
+
+### Option 3: Brevo
+
+1. Sign up at [brevo.com](https://www.brevo.com). Add and verify a sender address, or better, your domain.
+2. Create an API key (under **SMTP & API → API Keys**).
+3. In Render, set `BREVO_API_KEY` to the key and `MAIL_FROM` to your verified sender, e.g. `Running planner <you@yourdomain.com>`.
+4. Save. Render redeploys.
+
+Sending as a free address such as Gmail through Brevo often lands in spam, because those addresses aren't meant to be sent from other services. A verified domain avoids that.
+
+### Check it works
+
+1. In Render's **Logs**, the startup lines should now say `Email: Resend (web API)` or `Email: Brevo (web API)`, with no email warning.
+2. On the live site, sign out, choose **Forgot your password?**, and enter your email. The email should arrive within a minute; check your spam folder too.
+3. If it doesn't arrive, look in the log for a line starting `Email to ... failed:`. It includes the provider's reason, such as an unverified domain or a sender it doesn't accept.
+
+Like `DATABASE_URL`, these keys are stored in Render, not in your code, so they never end up on GitHub. When developing on your own computer, leave them unset and emails keep being printed to the terminal.
 
 ---
 
 ## Backups and restoring
 
-**Neon keeps a history of your database** and can restore it to an earlier point in time, for example if something gets deleted by mistake. On the free plan the history only goes back a short time, so check how far in your project's settings, and act quickly if you need it. Restores are done from the Neon Console; see Neon's documentation on restoring a branch.
+**Neon never deletes your data for being idle**, but its undo history is short. Neon can restore your database to an earlier point in time, for example if something gets deleted by mistake, but on the free plan that history only covers the **last 6 hours**. So if you make a mistake, restore quickly from the Neon Console (see Neon's documentation on restoring a branch). For anything older, you need your own copy, below. If you delete the whole Neon project by accident, Neon can recover it for 7 days.
 
 **For a copy you keep yourself**, install the Postgres command-line tools on your computer (they include `pg_dump`) and run:
 
@@ -382,6 +409,7 @@ GitHub tests the commit on SQLite and on Postgres, and if everything passes, Ren
 | Build fails with a `node:sqlite` error | Render is using an old Node.js. Make sure `NODE_VERSION` is set to `22` in **Environment**. |
 | The first page load is slow | Render's free plan sleeps after 15 minutes without visitors and takes about a minute to wake. Neon's database also sleeps when idle and adds a second or two. After that it's quick. |
 | The app shows "Something went wrong" after working fine for weeks | Check the Render log for database errors, and Neon's **Usage** or **Billing** page. If the free compute allowance for the month has run out, the database stays off until the next month starts. Your data isn't deleted. |
-| Emails aren't arriving | Check the log for `Email to ... failed`. Check all the `SMTP_` settings and `MAIL_FROM`, and that your sending domain is verified with your provider. |
+| Deploy fails with `Email settings problem: MAIL_FROM is required` | You set an API key but not `MAIL_FROM`. Add it under **Environment**, e.g. `Running planner <onboarding@resend.dev>`. |
+| Emails aren't arriving | Check the startup line `Email: ...` in the log to see which provider is in use, and look for `Email to ... failed:` with the provider's reason. Don't use SMTP settings on the free plan; Render blocks them. With Resend's `onboarding@resend.dev` sender, only your own Resend account address receives emails. |
 | Links in emails point to the wrong site | Set `APP_URL` to your site's exact address, starting with `https://`. |
 | Someone can't get a reset email | On your computer, run `npm install`, then `DATABASE_URL='<your Neon connection string>' npm run set-password -- their@email.com`. It prints a temporary password for them and signs them out everywhere. |

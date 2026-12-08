@@ -241,3 +241,17 @@ describe('PDFs with edited weeks', () => {
   });
 });
 
+describe('strength in the weekly PDF', () => {
+  test('shows the strength session on its day and explains it', () => {
+    const s = state();
+    const text = pdfText(buildWeekPdf({ state: s, exercises: EX, weekIndex: 2, now: NOW })).join('\n');
+    assert.match(text, /\+ Strength for runners/);
+    assert.match(text, /3 rounds of: 10 squats/);
+  });
+
+  test('not in a race week', () => {
+    const text = pdfText(buildWeekPdf({ state: state(), exercises: EX, weekIndex: 20, now: NOW })).join('\n');
+    assert.ok(!text.includes('Strength for runners'));
+  });
+});
+

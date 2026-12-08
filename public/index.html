@@ -127,7 +127,8 @@
               </select>
             </label>
           </div>
-          <p class="help">Volume rises incrementally each week with an easier week every fourth week.</p>
+          <label class="check"><input type="checkbox" data-s="strength"> Add a strength session each week (base, build and peak weeks)</label>
+          <p class="help">With up to 5 run days, there’s a rest day before and after the long run. Volume rises about 8% a week with an easier week every fourth week. Changing these updates every week you haven’t set by hand.</p>
         </section>
       </div>
     </div>
@@ -176,6 +177,17 @@
         <p class="error" id="pwError" role="alert"></p>
         <p class="ok" id="pwOk" role="status"></p>
         <div class="row"><button class="primary" type="submit">Change password</button></div>
+      </form>
+    </section>
+
+    <section class="panel dangerzone">
+      <h2>Delete account</h2>
+      <p class="help">Permanently deletes your account and everything in it: your training plan, notes and custom workouts. This can’t be undone, so export any PDFs you want to keep first.</p>
+      <form id="deleteForm" class="stack" novalidate>
+        <input type="email" name="email" autocomplete="username" hidden>
+        <label class="f">Your password<input name="password" type="password" autocomplete="current-password" required></label>
+        <p class="error" id="deleteError" role="alert"></p>
+        <div class="row"><button class="danger-btn" type="submit" id="deleteBtn">Delete my account</button></div>
       </form>
     </section>
   </div>

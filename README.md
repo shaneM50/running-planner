@@ -492,7 +492,7 @@ npm test                # run the full suite
 npm run test:coverage   # run with a coverage report
 ```
 
-Tests use Node's built-in test runner. The suite has 253 tests and runs in a few seconds.
+Tests use Node's built-in test runner. The suite has 256 tests and runs in a few seconds.
 
 By default the tests use SQLite, so they need nothing installed. To run them against Postgres too, run `npm install` and point `TEST_DATABASE_URL` at a database you don't mind the tests using; each test server creates its own schema and drops it afterwards:
 
@@ -546,6 +546,8 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - logging in with AUTH PLAIN and AUTH LOGIN, and reporting server errors and timeouts
 - dot-stuffing, so message content can't end the message early
 - upgrading with STARTTLS before sending credentials, connecting with implicit TLS, and refusing untrusted certificates or servers that don't offer encryption (these use a throwaway certificate and are skipped if `openssl` isn't installed)
+
+**`test/frontend.test.js`** checks the browser files fit together: every element `app.js` looks up exists in `index.html`, and every setting in the setup panel is one the plan understands. A mismatch here would otherwise show up as a blank page.
 
 **`test/db.test.js`** covers the database layer on whichever database the tests are using: tables and built-in workouts being created, numeric ids and timestamps, case-insensitive unique emails, transactions rolling back, cascading deletes, reopening safely, and handling Neon connection strings.
 
@@ -604,6 +606,7 @@ running-planner/
 │   └── styles.css         Styles, light and dark themes
 ├── test/
 │   ├── plan.test.js       Unit tests for the training logic
+│   ├── frontend.test.js   Checks index.html and app.js match
 │   ├── db.test.js         Tests for the database layer (SQLite or Postgres)
 │   ├── pdf.test.js        Tests for the PDF writer and exports
 │   ├── recovery.test.js   Tests for email confirmation and password recovery

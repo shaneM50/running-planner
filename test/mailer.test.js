@@ -219,6 +219,7 @@ describe('email templates', () => {
     assert.match(templates.passwordChanged({ email: 'ana@example.com' }).text, /signed out/);
     const c = templates.emailChanged({ oldEmail: 'old@example.com', newEmail: 'new@example.com' });
     assert.match(c.text, /old@example\.com to new@example\.com/);
+    assert.match(templates.accountDeleted({ email: 'ana@example.com' }).text, /ana@example\.com and all its data/);
   });
 });
 

@@ -58,4 +58,14 @@ function emailChanged({ oldEmail, newEmail }) {
   };
 }
 
-module.exports = { passwordReset, verifyEmail, passwordChanged, emailChanged };
+function accountDeleted({ email }) {
+  const intro = `The account ${email} and all its data (training plan, notes and custom workouts) have been deleted.`;
+  const warn = 'If you didn’t do this, contact whoever runs this site straight away.';
+  return {
+    subject: 'Your account was deleted',
+    text: `${intro}\n\n${warn}\n`,
+    html: layout('Your account was deleted', [intro, warn]),
+  };
+}
+
+module.exports = { passwordReset, verifyEmail, passwordChanged, emailChanged, accountDeleted };

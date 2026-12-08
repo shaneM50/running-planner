@@ -280,3 +280,15 @@ button.link.danger{color:var(--race)}
   .days input.dayd{width:4em;font-size:16px !important}
   .days li{grid-template-columns:24px 44px 1fr auto;gap:6px}
 }
+
+/* ---------- strength session ---------- */
+.exlink.extra{font-size:.88rem;font-weight:500;color:var(--muted);margin-top:2px}
+.strengthrow{margin:8px 0 0}
+.strengthrow:empty{display:none}
+.strengthpick{display:inline-flex;align-items:center;gap:8px;color:var(--muted)}
+.strengthpick select{width:auto;padding:4px 8px}
+
+/* ---------- delete account ---------- */
+.dangerzone{border-color:color-mix(in srgb, var(--race) 40%, var(--line))}
+.danger-btn{background:var(--race);color:#fff;border-color:var(--race)}
+.danger-btn:hover{background:var(--race);opacity:.9}
