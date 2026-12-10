@@ -27,7 +27,7 @@ describe('index.html and app.js match', () => {
     const P = require('../public/plan.js');
     const known = Object.keys(P.defaults().settings);
     const inPage = [...html.matchAll(/data-s="(\w+)"/g)].map((m) => m[1]);
-    assert.ok(inPage.length >= 7);
+    assert.ok(inPage.length >= 6);
     for (const k of inPage) assert.ok(known.includes(k), `unknown setting ${k}`);
     for (const k of known) assert.ok(inPage.includes(k), `setting ${k} has no control on the page`);
   });

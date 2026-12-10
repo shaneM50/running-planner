@@ -26,17 +26,49 @@ const CAT_NAMES = {
   cross: 'Cross-training', strength: 'Strength', rest: 'Rest',
 };
 // How much of the week's volume each kind of day gets (relative weights).
-const CAT_WEIGHT = { easy: 1, recovery: 1, long: 2.3, workout: 1.4, race: 0, cross: 0, strength: 0, rest: 0 };
-const DIST = { '5K': [5, 3.1], '10K': [10, 6.2], 'Half marathon': [21.1, 13.1], 'Marathon': [42.2, 26.2], 'Ultra': [50, 31] };
+const CAT_WEIGHT = { easy: 1, recovery: 1, long: 2.3, workout: 1.1, race: 0, cross: 0, strength: 0, rest: 0 };
+const DIST = { '5K': [5, 3.1], '10K': [10, 6.2], 'Half marathon': [21.1, 13.1], 'Marathon': [42.2, 26.2] };
+
+/*
+ * Coaching targets per race distance, from the race training guide (UESCA
+ * guidance as guardrails, at the cautious low end of every range):
+ *   vol       indicative peak weekly volume, km
+ *   longRun   peak long run, km (at or just below UESCA's typical longest run)
+ * Peak weekly volume is lower with only 3 run days, so midweek runs stay modest.
+ */
+const TARGETS = {
+  '5K': { vol: 25, longRun: 10 },
+  '10K': { vol: 30, longRun: 14 },
+  'Half marathon': { vol: 40, longRun: 18 },
+  'Marathon': { vol: 55, longRun: 30 },
+};
+const THREE_DAY_FACTOR = 0.95;
+/**
+ * A "gentle" weekly rise. Plans use the smallest rise that reaches the target
+ * in time, up to UESCA's maximum for the current volume; rises above this are
+ * allowed but flagged, since UESCA's figures are ceilings, not targets.
+ */
+const GENTLE_STEP = 0.10;
+/** UESCA's maximum weekly increase for a current weekly volume, in km. */
+function uescaMaxIncrease(km) {
+  return km < 8 ? 0.5 : km < 17 ? 0.35 : km < 33 ? 0.25 : km < 49 ? 0.2 : km < 65 ? 0.15 : km < 81 ? 0.1 : 0.07;
+}
+/** Longest the long run may be as a share of the week, by run days (more days, smaller share). */
+const LONG_SHARE = { 3: 0.5, 4: 0.45, 5: 0.4, 6: 0.35, 7: 0.3 };
+/** A starting estimate of the long run from weekly volume, used if none is given. */
+const LONG_START = { 3: 0.4, 4: 0.35, 5: 0.33, 6: 0.3, 7: 0.27 };
 /**
  * After a race: the reverse taper, as shares of the pre-race level, one per
  * week. All-out (A) races get the full ramp; controlled-effort (B) races
  * skip the first, lightest week. C races are training runs: no recovery.
  * Roughly one easy day per mile raced: ~2 weeks for a half, ~3–4 for a full.
  */
-const RECOVERY = { '5K': [0.65], '10K': [0.6], 'Half marathon': [0.5, 0.78], 'Marathon': [0.35, 0.55, 0.8], 'Ultra': [0.35, 0.55, 0.8] };
-/** An easier week keeps this share of the current level (a 15% drop). */
-const CUTBACK = 0.85;
+const RECOVERY = { '5K': [0.65], '10K': [0.6], 'Half marathon': [0.5, 0.78], 'Marathon': [0.35, 0.55, 0.8] };
+/**
+ * A recovery (easier) week keeps this share of the current level: a 30% cut,
+ * the cautious end of the guide's 30–50%. All easy running, RPE 6 or below.
+ */
+const CUTBACK = 0.7;
 
 /** Where volume settles after recovery: back to base, not back to peak. */
 const RETURN_LEVEL = { A: 0.8, B: 0.9 };
@@ -48,25 +80,33 @@ function recoveryFactors(r) {
   return a.length > 1 ? a.slice(1) : [Math.min(0.85, a[0] + 0.15)];
 }
 
-const TAPER = { '5K': 1, '10K': 1, 'Half marathon': 2, 'Marathon': 2, 'Ultra': 2 };
+// Taper weeks before race week. The longest run then falls 2 weeks before a
+// 5K, 10K or half marathon and 3 weeks before a marathon, as the guide sets out.
+const TAPER = { '5K': 1, '10K': 1, 'Half marathon': 1, 'Marathon': 2 };
 // Run days, counted back from the long run (0). Up to 5 days a week there's
 // a rest day on both sides of the long run (-1 and +1, which is -6). Six days
 // keep the rest day after it; seven days have none.
-const PATTERNS = { 3: [0, -3, -5], 4: [0, -2, -4, -5], 5: [0, -2, -3, -4, -5], 6: [0, -1, -2, -3, -4, -5], 7: [0, -1, -2, -3, -4, -5, -6] };
+const PATTERNS = { 3: [0, -3, -5], 4: [0, -2, -3, -5], 5: [0, -2, -3, -4, -5], 6: [0, -1, -2, -3, -4, -5], 7: [0, -1, -2, -3, -4, -5, -6] };
 // Which library workout each phase uses for the long run (L) and quality days (a, b).
+// One quality session a week at most, as the guide sets out. 'a' is that
+// session; base weeks only get strides, and the first 4 weeks are all easy.
 const PHASE_EX = {
-  base: { L: 'long-run', a: 'strides', b: 'hill-sprints' },
-  build: { L: 'long-run-steady-finish', a: 'tempo-run', b: 'intervals-1k' },
-  taper: { L: 'long-run-short', a: 'taper-sharpener', b: null },
-  recovery: { L: 'recovery-run', a: null, b: null },
+  base: { L: 'long-run', a: 'strides' },
+  build: { L: 'long-run-steady-finish', a: 'tempo-run' },
+  taper: { L: 'long-run-short', a: 'taper-sharpener' },
+  recovery: { L: 'recovery-run', a: null },
 };
+// Build-phase quality: shorter and faster for 5K and 10K, longer and closer
+// to race pace for the half and marathon.
+const BUILD_EX = { '5K': 'intervals-1k', '10K': 'intervals-1k', 'Half marathon': 'tempo-run', 'Marathon': 'tempo-run' };
 const PEAK_EX = {
-  'Marathon': { L: 'long-run-mp', a: 'mp-2x20', b: 'threshold-cruise' },
-  'Ultra': { L: 'long-run-ultra', a: 'ultra-steady', b: 'threshold-cruise' },
-  'Half marathon': { L: 'long-run-hmp', a: 'hmp-3x15', b: 'intervals-1k' },
-  '10K': { L: 'long-run', a: '10k-pace-1k', b: 'tempo-run' },
-  '5K': { L: 'long-run', a: '5k-400s', b: 'tempo-run' },
+  'Marathon': { L: 'long-run-mp', a: 'mp-2x20' },
+  'Half marathon': { L: 'long-run-hmp', a: 'hmp-3x15' },
+  '10K': { L: 'long-run', a: '10k-pace-1k' },
+  '5K': { L: 'long-run', a: '5k-400s' },
 };
+/** The first weeks of a plan are all easy, before any quality work. */
+const ALL_EASY_WEEKS = 4;
 
 /* ---------- date and number helpers ---------- */
 const pad = (n) => String(n).padStart(2, '0');
@@ -82,7 +122,7 @@ const mod7 = (n) => ((n % 7) + 7) % 7;
 /* ---------- state ---------- */
 function defaults(today = new Date()) {
   return {
-    settings: { start: iso(monday(today)), units: 'km', baseVol: 30, peakVol: 65, days: 5, longDay: 6, strength: true },
+    settings: { start: iso(monday(today)), units: 'km', baseVol: 30, longRun: 10, days: 5, longDay: 6 },
     races: [{ id: uid(), name: 'Spring marathon', date: iso(addDays(monday(today), 7 * 20 + 6)), dist: 'Marathon', priority: 'A' }],
     weeks: {},
   };
@@ -92,15 +132,18 @@ function normalize(s) {
   if (!s || typeof s !== 'object') return d;
   const st = Object.assign({}, d.settings, s.settings || {});
   st.baseVol = Math.max(1, +st.baseVol || d.settings.baseVol);
-  st.peakVol = Math.max(1, +st.peakVol || d.settings.peakVol);
   st.days = Math.min(7, Math.max(3, +st.days || 5));
   st.longDay = mod7(+st.longDay || 0);
   if (!parse(st.start)) st.start = d.settings.start;
-  st.strength = st.strength !== false; // on unless switched off
+  // Settings from earlier versions: peak volume now comes from each race,
+  // and strength is always part of the plan.
+  delete st.peakVol; delete st.strength;
+  const lr = Number((s.settings || {}).longRun);
+  st.longRun = Number.isFinite(lr) && lr > 0 ? Math.min(lr, 60) : Math.max(1, Math.round(st.baseVol * LONG_START[st.days] * 2) / 2);
   if (st.units !== 'mi') st.units = 'km';
   const races = Array.isArray(s.races) ? s.races.filter((r) => r && typeof r === 'object').map((r) => ({
     id: String(r.id || uid()), name: String(r.name || ''), date: String(r.date || ''),
-    dist: DIST[r.dist] ? r.dist : '10K', priority: ['A', 'B', 'C'].includes(r.priority) ? r.priority : 'B',
+    dist: DIST[r.dist] ? r.dist : r.dist === 'Ultra' ? 'Marathon' : '10K', priority: ['A', 'B', 'C'].includes(r.priority) ? r.priority : 'B',
   })) : [];
   const weeks = (s.weeks && typeof s.weeks === 'object') ? s.weeks : {};
   return { settings: st, races, weeks };
@@ -209,42 +252,160 @@ function genPlan(state, { exercises } = {}) {
     }
   }
 
-  const base = st.baseVol, peak = Math.max(st.peakVol, base), ui = st.units === 'mi' ? 1 : 0;
-  // lastVol: the most recent full training week (not an easier week). Tapers
-  // and races are measured from it, so a taper is always below your last peak.
-  let level = base, streak = 0, raceLevel = base, lastVol = base;
+  const base = st.baseVol, ui = st.units === 'mi' ? 1 : 0;
+  const toKm = ui ? 1.609344 : 1;
+  const step = ui ? 0.5 : 1; // the long run grows about 1 km (or half a mile) a week
+  const round1 = (x) => Math.round(x * 2) / 2;
+  const isTraining = (w) => w.phase === 'base' || w.phase === 'build' || w.phase === 'peak';
+
+  // Targets: each A and B race sets a peak weekly volume and peak long run
+  // for its distance (you still need to be ready to finish a B race, even
+  // if you're not racing it all out). Training weeks grow toward the next
+  // such race's targets; with none ahead, volume holds steady. C races are
+  // training runs and set no targets.
+  const goalRaces = mainRaces.filter((r) => r.priority === 'A' || r.priority === 'B');
+  const targetFor = (r) => {
+    const t = TARGETS[r.dist];
+    const vol = Math.round((t.vol * (st.days === 3 ? THREE_DAY_FACTOR : 1)) / toKm);
+    // A races: the full taper. B races: one lighter week before race week.
+    const taper = r.priority === 'A' ? TAPER[r.dist] : 1;
+    return { vol, longRun: round1(t.longRun / toKm), peakEnd: r.w - taper - 1 };
+  };
+  const goalFor = (i) => goalRaces.find((r) => targetFor(r).peakEnd >= i) || null;
+
+  // 1. Which training weeks are recovery (easier) weeks: one after every 3
+  //    build weeks (every 2 for runners under 16 km a week). Before a race,
+  //    the pattern is counted back from the last week before its taper, as
+  //    the guide does: full, full, full, recovery, full, full, full... so the
+  //    run-in to a taper is never more than 3 hard weeks. Weeks with no race
+  //    ahead count forward from the start. The runner's choice always wins.
+  const cycle = base * toKm < 16 ? 3 : 4;
+  const anchored = new Set();
+  for (const r of goalRaces) {
+    // The run of training weeks leading to this race's taper, latest first.
+    const seg = [];
+    for (let j = targetFor(r).peakEnd; j >= 0 && isTraining(weeks[j]) && !anchored.has(j); j--) seg.push(j);
+    const L = seg.length;
+    const recovery = new Set(seg.map((_, idx) => idx).filter((idx) => idx % cycle === cycle - 1));
+    // The block starts straight after easy weeks (the plan's start, or a
+    // race and its recovery), so a recovery week right at the start wastes a
+    // week. In the first week: drop it, so the block opens with 4 full weeks.
+    // In the second: move it to the third (in a short block that can leave
+    // just 2 full weeks before the taper, which is fine).
+    const first = Math.max(...recovery, -1); // the earliest recovery week (largest idx)
+    if (first >= 0) {
+      const pos = L - 1 - first; // its position from the block's start
+      if (pos === 0) recovery.delete(first);
+      else if (pos === 1) { recovery.delete(first); if (first - 1 >= 1 && !recovery.has(first - 2)) recovery.add(first - 1); }
+    }
+    seg.forEach((j, idx) => { anchored.add(j); weeks[j].autoEasier = recovery.has(idx); });
+  }
+  let streak = 0;
+  for (const w of weeks) {
+    if (!isTraining(w) || anchored.has(w.i)) { streak = 0; continue; }
+    streak++;
+    w.autoEasier = streak % cycle === 0;
+    if (state.weeks[w.i] && state.weeks[w.i].easier === true) streak = 0; // a chosen easier week restarts the count
+  }
+  for (const w of weeks) {
+    if (!isTraining(w)) continue;
+    const choice = state.weeks[w.i] && state.weeks[w.i].easier;
+    if (choice === true || choice === false) w.easierEdited = true;
+    w.cutback = choice === true || choice === false ? choice : !!w.autoEasier;
+  }
+
+  // 2. (Targets are set out above.)
+  /** Full (not easier) training weeks after week i, up to and including week `last`. */
+  const fullWeeksAfter = (i, last) => {
+    let n = 0;
+    for (let j = i + 1; j <= last && j < N; j++) if (isTraining(weeks[j]) && !weeks[j].cutback) n++;
+    return n;
+  };
+
+  // The long run's largest share of the week: lower with more run days, but
+  // never below what the race's own targets need (18 of 40 km for a half,
+  // 30 of 55 km for a marathon).
+  const shareCap = (t) => Math.max(LONG_SHARE[st.days], t ? t.longRun / t.vol : 0);
+
+  // 3. Volumes, week by week.
+  // level: the current full-week volume. lastVol: the latest full week, which
+  // tapers and races are measured from, so a taper is always below your last peak.
+  let level = base, raceLevel = base, lastVol = base;
+  const maxRise = {}; // the biggest weekly rise used on the way to each race
+  let lr = st.longRun, lastLR = lr;
   for (const w of weeks) {
     let v;
-    if (w.phase === 'base' || w.phase === 'build' || w.phase === 'peak') {
-      streak++;
-      const ceil = peak * (w.phase === 'base' ? 0.8 : w.phase === 'build' ? 0.95 : 1);
-      // Every fourth training week is an easier week, except in peak (the
-      // taper straight after is the recovery, so peak weeks stay high).
-      // The runner can override either way for a week: true makes it
-      // easier, false keeps it a normal week.
-      const choice = state.weeks[w.i] && state.weeks[w.i].easier;
-      const auto = streak % 4 === 0 && w.phase !== 'peak';
-      w.autoEasier = auto;
-      const easier = choice === true || choice === false ? choice : auto;
-      if (choice === true || choice === false) w.easierEdited = true;
-      if (easier) { v = level * CUTBACK; w.cutback = true; if (choice === true) streak = 0; } // count afresh from a chosen easier week
-      else { v = level; lastVol = v; if (level < ceil) level = Math.min(ceil, level * 1.08); else if (level > ceil) level = Math.max(ceil, level * 0.96); }
+    if (isTraining(w)) {
+      const g = goalFor(w.i);
+      const t = g && targetFor(g);
+      w.lrShare = shareCap(t);
+      if (w.cutback) {
+        v = level * CUTBACK;
+        w.longRun = round1(lastLR * CUTBACK);
+      } else {
+        v = level; lastVol = v;
+        // Long run: about 1 km more each full week toward the race's peak
+        // long run, but never too big a share of the week.
+        if (t && lr < t.longRun) lr = Math.min(t.longRun, lr + step);
+        lr = Math.min(lr, round1(v * shareCap(t)));
+        w.longRun = round1(lr); lastLR = w.longRun;
+        // Growth to next week: the smallest steady rate that reaches the
+        // target by the race's peak week, never above UESCA's maximum for the
+        // current volume (a ceiling, not a target). Never raised beyond that
+        // to fit a date.
+        if (t && level < t.vol) {
+          const m = fullWeeksAfter(w.i, t.peakEnd);
+          if (m > 0) {
+            const needed = Math.pow(t.vol / level, 1 / m) - 1;
+            const rate = Math.min(needed, uescaMaxIncrease(level * toKm));
+            level = Math.min(t.vol, level * (1 + rate));
+            w.rise = rate;
+            maxRise[g.id] = Math.max(maxRise[g.id] || 0, rate);
+          }
+        }
+      }
     } else if (w.phase === 'race') {
-      streak = 0;
       level = Math.min(level, lastVol);
       raceLevel = level; // the level you raced off; recovery is measured against it
       v = w.races.reduce((t, x) => t + DIST[x.dist][ui], 0) + level * ({ A: 0.3, B: 0.4, C: 0.6 })[w.races[0].priority];
     } else if (w.phase === 'recovery' && w.recOf) {
       // Reverse taper: a share of the pre-race level, then settle back at base.
-      streak = 0; v = raceLevel * w.factor;
-      if (w.recLast) level = Math.max(base, Math.min(level, raceLevel * RETURN_LEVEL[w.recOf.priority]));
+      v = raceLevel * w.factor;
+      if (w.recLast) {
+        level = Math.max(base, Math.min(level, raceLevel * RETURN_LEVEL[w.recOf.priority]));
+        lr = Math.min(lr, round1(level * shareCap(null)));
+      }
     } else if (w.phase === 'recovery') {
-      streak = 0; v = level * (w.factor || 0.6); level = Math.max(base, level * 0.96);
-    } else { streak = 0; level = Math.min(level, lastVol); v = level * (w.factor || 0.8); }
+      v = level * (w.factor || 0.6);
+    } else {
+      // Taper: measured from the last full week, long run shrinking with it.
+      level = Math.min(level, lastVol);
+      v = level * (w.factor || 0.8);
+      w.longRun = round1(lastLR * (w.factor || 0.8));
+      w.lrShare = 1;
+    }
     w.auto = Math.round(v);
     const o = state.weeks[w.i] && state.weeks[w.i].override;
     w.vol = (o != null && o !== '') ? +o : w.auto;
     w.total = w.vol;
+    if (w.longRun != null) w.longRun = Math.min(w.longRun, round1(w.vol * (w.lrShare || shareCap(null))));
+  }
+
+  // 4. Can each A and B race's targets be reached safely? If not, say so:
+  //    the guide's advice is a later or shorter race, not faster increases.
+  weeks.raceTargets = {};
+  for (const r of goalRaces) {
+    const t = targetFor(r);
+    const pw = t.peakEnd >= 0 ? weeks[t.peakEnd] : null;
+    const reachedVol = pw && isTraining(pw) ? pw.auto : null;
+    const reachedLR = pw && isTraining(pw) ? pw.longRun : null;
+    weeks.raceTargets[r.id] = {
+      targetVol: t.vol, longRun: t.longRun, reachedVol, reachedLR,
+      holding: base >= t.vol, // already running at least the target: hold, don't raise
+      maxRise: maxRise[r.id] || 0, steep: (maxRise[r.id] || 0) > GENTLE_STEP + 0.005,
+      short: reachedVol == null || reachedVol < t.vol * 0.97 || reachedLR < t.longRun - step,
+      peakWeek: t.peakEnd,
+    };
   }
   // Weeks where the runner changed a run's distance add up differently.
   if (exercises) {
@@ -273,6 +434,12 @@ function describeWeek(w) {
       return `Recovery after ${w.recOf.name || w.recOf.dist}: about ${pct}% of your pre-race volume, all easy. Take a day or two off or cross-train right after the race, then do short, easy runs. No hard workouts yet.` + listen;
     }
     return `Reverse taper: volume builds back gradually, to about ${pct}% of your pre-race level. Still mostly easy; strides are fine late in the week, but no hard workouts yet.` + listen;
+  }
+  if (w.cutback && TRAINING_PHASES.includes(w.phase)) {
+    return 'Recovery week: about 30% less volume and a shorter long run, all easy (RPE 6 or below, comfortably conversational). It lets the last three weeks of training sink in before the next block.' + listen;
+  }
+  if (w.i < ALL_EASY_WEEKS && TRAINING_PHASES.includes(w.phase)) {
+    return 'Getting started: all easy running while your body adapts to the routine. One quality session a week comes in after the first four weeks.';
   }
   if (w.returnWeek && w.phase === 'base') {
     return 'Back to base volume after the race, not back to peak, with one light workout. Bring volume back first and intensity after it: stacking both too soon is where most post-race injuries come from.' + listen;
@@ -311,19 +478,25 @@ function sessions(wk, { state, plan, exercises = {} }) {
       days[d] = { slug: 'race-day', fixed: DIST[r.dist][ui], note: (r.name || r.dist) + ', ' + r.dist };
     }
   } else {
-    const q1 = pick(mod7(L - 3)), q2 = st.days >= 5 ? pick(mod7(L - 5)) : null;
+    const q1 = pick(mod7(L - 3));
     // After a race, volume comes back before intensity: the first recovery
     // week is all easy, later ones add strides, and the first week back at
     // base has one light workout before normal training resumes.
     const firstRecovery = ph === 'recovery' && !(wk.recIdx > 0);
     const P = ph === 'peak' ? PEAK_EX[gd]
-      : ph === 'recovery' && wk.recIdx > 0 ? { L: 'long-run', a: 'strides', b: null }
-      : ph === 'base' && wk.returnWeek ? { L: 'long-run', a: 'fartlek', b: null }
+      : ph === 'recovery' && wk.recIdx > 0 ? { L: 'long-run', a: 'strides' }
+      : ph === 'base' && wk.returnWeek ? { L: 'long-run', a: 'fartlek' }
+      : ph === 'build' ? { L: PHASE_EX.build.L, a: BUILD_EX[gd] }
       : PHASE_EX[ph];
+    // Easier (recovery) weeks are all easy, at RPE 6 or below, and so are
+    // the first weeks of a plan, before any quality work.
+    const allEasy = wk.cutback || wk.i < ALL_EASY_WEEKS;
     days[L] = { slug: wk.cutback && ph !== 'recovery' ? 'long-run-short' : P.L, w: firstRecovery ? 1.4 : ph === 'recovery' ? 1.8 : 2.3 };
+    // The long run's distance comes from its own progression; the other
+    // runs share what's left of the week.
+    if (wk.longRun != null) days[L].fixed = wk.longRun;
     if (firstRecovery) run.forEach((d) => { if (d !== L) days[d] = { slug: 'recovery-run', w: 1 }; });
-    if (P.a && q1 != null) days[q1] = { slug: P.a, w: ph === 'recovery' ? 1.1 : 1.4 };
-    if (P.b && q2 != null && !wk.cutback) days[q2] = { slug: P.b, w: 1.3 };
+    if (P.a && q1 != null && !allEasy) days[q1] = { slug: P.a, w: ph === 'recovery' ? 1 : 1.1 };
   }
 
   // Swaps the runner chose from the library replace the planned workout.
@@ -331,7 +504,7 @@ function sessions(wk, { state, plan, exercises = {} }) {
   days.forEach((x, k) => {
     const s = swaps[k];
     if (s && EX[s] && x.slug !== 'race-day') {
-      x.planned = x.slug; x.slug = s; x.swapped = true;
+      x.planned = x.slug; x.slug = s; x.swapped = true; delete x.fixed;
       x.w = CAT_WEIGHT[EX[s].category] != null ? CAT_WEIGHT[EX[s].category] : 1;
     }
   });
@@ -371,7 +544,10 @@ function sessions(wk, { state, plan, exercises = {} }) {
   return days;
 }
 
-const STRENGTH_PHASES = ['base', 'build', 'peak'];
+/** Weeks that can be made easier, and that build toward a race. */
+const TRAINING_PHASES = ['base', 'build', 'peak'];
+/** Strength is part of every week's plan, except race week. */
+const STRENGTH_PHASES = ['base', 'build', 'peak', 'taper', 'recovery'];
 
 /** Which day gets the week's strength session, or null for none. */
 function strengthDay(wk, days, state) {
@@ -384,9 +560,8 @@ function strengthDay(wk, days, state) {
   if (choice !== undefined && choice !== null && choice !== '' && Number.isInteger(n) && n >= 0 && n < 7) {
     return days[n].slug === 'race-day' ? null : n; // the runner's pick, on any day
   }
-  if (state.settings.strength === false) return null;
   const L = state.settings.longDay;
-  const isEasy = (k) => days[k].slug === 'easy-run' || days[k].slug === 'strides' || days[k].slug === 'hill-sprints';
+  const isEasy = (k) => ['easy-run', 'strides', 'hill-sprints', 'recovery-run'].includes(days[k].slug);
   // Best: after an easy run early in the week, away from the long run and
   // not the day before a workout or the long run, so hard days stay fresh.
   const order = [2, 3, 4, 1, 5].map((o) => mod7(L + o)); // counting on from the long run
@@ -416,6 +591,7 @@ function catOf(slug) {
 return {
   DAY, N, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
   iso, parse, addDays, monday, r1, uid, mod7,
-  defaults, normalize, genPlan, nextGoal, sessions, describeWeek, dayDistance, strengthDay, STRENGTH_PHASES, CUTBACK, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
+  defaults, normalize, genPlan, nextGoal, sessions, describeWeek, dayDistance, strengthDay, STRENGTH_PHASES, TRAINING_PHASES, CUTBACK,
+  TARGETS, THREE_DAY_FACTOR, GENTLE_STEP, uescaMaxIncrease, LONG_SHARE, BUILD_EX, ALL_EASY_WEEKS, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
 };
 });

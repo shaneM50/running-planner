@@ -182,11 +182,11 @@ describe('weekly PDF', () => {
   });
 
   test('notes are only included when asked for', () => {
-    const s = state({ weeks: { 5: { notes: 'Left calf tight after Thursday' } } });
+    const s = state({ weeks: { 5: { notes: 'Left hamstring tight after Thursday' } } });
     const without = pdfText(buildWeekPdf({ state: s, exercises: EX, weekIndex: 5, now: NOW })).join('\n');
     const withNotes = pdfText(buildWeekPdf({ state: s, exercises: EX, weekIndex: 5, includeNotes: true, now: NOW })).join('\n');
-    assert.ok(!without.includes('calf'));
-    assert.match(withNotes, /Left calf tight after Thursday/);
+    assert.ok(!without.includes('hamstring'));
+    assert.match(withNotes, /Left hamstring tight after Thursday/);
   });
 
   test('shows swaps and logged mileage', () => {

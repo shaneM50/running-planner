@@ -322,3 +322,10 @@ label.check.easier input{width:16px;height:16px}
 .rmx,.rmx-spacer{width:26px;flex-shrink:0;text-align:center}
 .rmx-spacer{display:inline-block}
 @media (pointer:coarse){.rmx,.rmx-spacer{width:36px}}
+
+/* ---------- race targets ---------- */
+.racenote{margin:0;font-size:.85rem;color:var(--muted)}
+.racenote:empty{display:none}
+.racenote strong{color:var(--ink)}
+.racenote.warn,.help.warn{color:var(--ink);background:color-mix(in srgb, var(--peak) 18%, transparent);border-left:3px solid var(--peak);padding:8px 10px;border-radius:6px}
+.help:empty{display:none}

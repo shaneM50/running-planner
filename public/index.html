@@ -116,7 +116,7 @@
               <select data-s="units"><option value="km">Kilometres</option><option value="mi">Miles</option></select>
             </label>
             <label class="f"><span>Current weekly volume (<span class="u"></span>)</span><input type="number" min="5" max="300" step="1" data-s="baseVol"></label>
-            <label class="f"><span>Peak weekly volume (<span class="u"></span>)</span><input type="number" min="5" max="300" step="1" data-s="peakVol"></label>
+            <label class="f"><span>Longest recent run (<span class="u"></span>)</span><input type="number" min="1" max="60" step="0.5" data-s="longRun"></label>
             <label class="f">Run days per week
               <select data-s="days"><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select>
             </label>
@@ -127,8 +127,8 @@
               </select>
             </label>
           </div>
-          <label class="check"><input type="checkbox" data-s="strength"> Add a strength session each week (base, build and peak weeks)</label>
-          <p class="help">With up to 5 run days, there’s a rest day before and after the long run. Volume rises about 8% a week with an easier week every fourth week. Changing these updates every week you haven’t set by hand.</p>
+          <p class="help" id="setupWarn" role="status"></p>
+          <p class="help">Use what you’ve run recently without injury. Each A race sets the peak weekly volume and long run its distance needs, and volume rises only as fast as it needs to get there, never above UESCA’s maximum weekly increase for your volume. Every fourth week is a recovery week, and every week includes a strength session. With up to 5 run days, there’s a rest day before and after the long run. Changing these updates every week you haven’t set by hand.</p>
         </section>
       </div>
     </div>

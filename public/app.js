@@ -115,7 +115,7 @@ function ovNote(w, d) {
 
 /** The phase control: a menu for normal weeks, a fixed label for race weeks. */
 function phasePicker(w) {
-  const canEase = P.STRENGTH_PHASES.includes(w.phase); // base, build and peak weeks
+  const canEase = P.TRAINING_PHASES.includes(w.phase); // base, build and peak weeks
   const easier = canEase ? `<label class="check easier" title="An easier week keeps about 85% of the current level"><input type="checkbox" id="easierChk" ${w.cutback ? 'checked' : ''}> Easier week</label>${w.easierEdited ? ` <button class="link" id="resetEasier">${w.autoEasier ? 'Use planned easier week' : 'Use planned week'}</button>` : ''}` : '';
   if (w.phase === 'race') {
     return `<div class="phaserow"><span class="phasetag" style="background:var(--race)">${PH.race.name}</span>
@@ -244,9 +244,59 @@ function renderRaces() {
         <label class="f">Distance<select data-k="dist">${Object.keys(DIST).map((k) => `<option ${k === r.dist ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
         <label class="f">Priority<select data-k="priority">${['A', 'B', 'C'].map((k) => `<option ${k === r.priority ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       </div>
+      <p class="racenote" data-note="${esc(r.id)}"></p>
       <div class="rfoot"><span>${out ? 'Outside this plan’s 52 weeks' : d ? 'Week ' + (Math.floor((d - start) / DAY / 7) + 1) : 'Pick a date'}</span><button class="link" data-del="${esc(r.id)}">Remove</button></div>
     </div>`;
   }).join('');
+  updateRaceNotes();
+}
+
+/** Under each A race: the targets its distance needs, and whether the plan can safely reach them. */
+function updateRaceNotes() {
+  const targets = (PLAN && PLAN.raceTargets) || {};
+  document.querySelectorAll('[data-note]').forEach((el) => {
+    const r = state.races.find((x) => x.id === el.dataset.note);
+    const t = targets[el.dataset.note];
+    el.className = 'racenote';
+    if (!r || !t) {
+      el.textContent = r && r.priority === 'C' ? 'C race: run as part of training. It doesn’t set targets for your build.' : '';
+      return;
+    }
+    const u = U();
+    const dist = /K$/.test(r.dist) ? r.dist : r.dist.toLowerCase();
+    const pre = r.priority === 'B' ? 'B race: a lighter week before and a short recovery, but you still need to be ready to finish. ' : '';
+    const need = `about ${t.targetVol} ${u} a week and a long run of ${t.longRun} ${u}`;
+    if (t.reachedVol == null) {
+      el.className = 'racenote warn';
+      el.innerHTML = `${pre}This race is too soon to build toward what a ${esc(dist)} needs (${need}). Consider a later or shorter race.`;
+      return;
+    }
+    const volShort = t.reachedVol < t.targetVol * 0.97, lrShort = t.reachedLR < t.longRun - (u === 'mi' ? 0.5 : 1);
+    if (!volShort && !lrShort) {
+      el.innerHTML = pre + (t.reachedVol > t.targetVol * 1.03
+        ? `A ${esc(dist)} needs ${need}. You’ll already be running more (about <strong>${t.reachedVol} ${u}</strong> a week), so volume holds rather than rising; the long run builds to <strong>${t.reachedLR} ${u}</strong>.`
+        : `Builds to about <strong>${t.reachedVol} ${u}</strong> a week with a long run of <strong>${t.reachedLR} ${u}</strong>, what a ${esc(dist)} needs.`);
+      if (t.steep) {
+        el.className = 'racenote warn';
+        el.innerHTML += ` To get there in time, some weeks rise by up to ${Math.round(t.maxRise * 100)}%: within UESCA’s maximum, but steeper than the usual 5–10%. A later race would allow gentler increases.`;
+      }
+      return;
+    }
+    el.className = 'racenote warn';
+    const short = [volShort && `about ${t.reachedVol} ${u} a week (it needs ${t.targetVol})`, lrShort && `a long run of ${t.reachedLR} ${u} (it needs ${t.longRun})`].filter(Boolean).join(' and ');
+    const steep = t.steep ? ` Getting volume there already takes weekly rises of up to ${Math.round(t.maxRise * 100)}%: within UESCA’s maximum, but steeper than the usual 5–10%.` : '';
+    el.innerHTML = `${pre}A ${esc(dist)} needs ${need}, but by then the plan can only safely reach ${short}.${steep} Volume isn’t raised faster than is safe to fit a date: consider a later or shorter race.`;
+  });
+}
+
+/** Warnings about the setup itself. */
+function updateSetupWarn() {
+  const st = state.settings, km = st.baseVol * (st.units === 'mi' ? 1.609 : 1);
+  const el = $('#setupWarn');
+  el.className = 'help';
+  if (km < 8) { el.className = 'help warn'; el.textContent = 'Under about 8 km a week, focus on running form and consistency first: short, easy runs, building slowly, before training for a race.'; }
+  else if (st.longRun > st.baseVol * 0.6) { el.className = 'help warn'; el.textContent = 'Your longest recent run is a big share of your weekly volume. The plan keeps long runs to a safer share of each week to begin with.'; }
+  else el.textContent = '';
 }
 
 function renderSettings() {
@@ -259,6 +309,8 @@ function renderSettings() {
 
 function refresh(opts) {
   genPlan();
+  updateRaceNotes();
+  updateSetupWarn();
   selected = Math.min(N - 1, Math.max(0, selected));
   renderChart(); renderSummary();
   if (opts && opts.week) renderWeek();
@@ -920,7 +972,7 @@ document.querySelectorAll('[data-s]').forEach((el) => {
     else if (k === 'units') {
       if (el.value !== st.units) {
         const f = el.value === 'mi' ? 0.621371 : 1.609344;
-        st.baseVol = Math.round(st.baseVol * f); st.peakVol = Math.round(st.peakVol * f);
+        st.baseVol = Math.round(st.baseVol * f); st.longRun = r1(st.longRun * f);
         Object.values(state.weeks).forEach((w) => {
           if (w.override != null) w.override = Math.round(w.override * f);
           if (w.actual != null) w.actual = r1(w.actual * f);
@@ -929,8 +981,7 @@ document.querySelectorAll('[data-s]').forEach((el) => {
         });
         st.units = el.value;
       }
-    } else if (k === 'baseVol' || k === 'peakVol') { const v = +el.value; if (!(v > 0)) { el.value = st[k]; return; } st[k] = v; }
-    else if (k === 'strength') st.strength = el.checked;
+    } else if (k === 'baseVol' || k === 'longRun') { const v = +el.value; if (!(v > 0)) { el.value = st[k]; return; } st[k] = v; }
     else st[k] = +el.value;
     renderSettings(); renderRaces(); refresh({ week: true }); save();
   });

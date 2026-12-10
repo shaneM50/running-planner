@@ -202,7 +202,7 @@ function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }
   L.text(D.range(first, last, { day: 'numeric', month: 'long', year: 'numeric' }), { size: 12, color: C.muted });
   L.gap(4);
   L.text(`52 weeks, ${total.toLocaleString(D.locale)} ${units} in total. Biggest week: ${fmtVol(peak.total, units)} in week ${peak.i + 1}. ` +
-    `${state.settings.days} run days a week, starting at ${fmtVol(state.settings.baseVol, units)} and building to ${fmtVol(state.settings.peakVol, units)}.`, { size: 10 });
+    `${state.settings.days} run days a week, starting from ${fmtVol(state.settings.baseVol, units)} a week, with a strength session every week.`, { size: 10 });
   L.gap(14);
 
   // Races
@@ -214,11 +214,18 @@ function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }
     L.text('No races added yet.', { size: 9.5, color: C.muted });
   } else {
     L.table([
-      { title: 'Race', width: 3.2, cell: (r) => ({ text: r.name || r.dist, weight: 'bold' }) },
-      { title: 'Date', width: 2.4, cell: (r) => ({ text: D.fmt(r.d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) }) },
+      { title: 'Race', width: 3, cell: (r) => ({ text: r.name || r.dist, weight: 'bold' }) },
+      { title: 'Date', width: 2.3, cell: (r) => ({ text: D.fmt(r.d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) }) },
       { title: 'Distance', width: 1.6, cell: (r) => ({ text: r.dist }) },
-      { title: 'Priority', width: 1, cell: (r) => ({ text: r.priority, color: r.priority === 'A' ? C.race : C.ink, weight: r.priority === 'A' ? 'bold' : 'regular' }) },
-      { title: 'Plan week', width: 1.3, align: 'right', cell: (r) => ({ text: r.d < start || r.d >= end ? 'Outside plan' : String(Math.floor((r.d - start) / P.DAY / 7) + 1), color: r.d < start || r.d >= end ? C.muted : C.ink }) },
+      { title: 'Priority', width: 1.1, cell: (r) => ({ text: r.priority, color: r.priority === 'A' ? C.race : C.ink, weight: r.priority === 'A' ? 'bold' : 'regular' }) },
+      { title: 'Plan week', width: 1.7, align: 'right', cell: (r) => ({ text: r.d < start || r.d >= end ? 'Outside plan' : String(Math.floor((r.d - start) / P.DAY / 7) + 1), color: r.d < start || r.d >= end ? C.muted : C.ink }) },
+      { title: 'Builds to', width: 2.6, align: 'right', cell: (r) => {
+        const t = plan.raceTargets && plan.raceTargets[r.id];
+        if (!t) return { text: '' };
+        if (t.holding) return { text: `holds at ${fmtVol(state.settings.baseVol, units)}` };
+        if (t.reachedVol == null) return { text: 'too soon', color: C.race };
+        return { text: `${fmtVol(t.reachedVol, units)}, long run ${fmtVol(t.reachedLR, units)}`, color: t.short ? C.race : C.ink };
+      } },
     ], races, { size: 9, rowH: 17 });
   }
   L.gap(18);
@@ -248,7 +255,7 @@ function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }
     { title: 'Dates', width: 2.4, cell: (w) => ({ text: D.range(w.start, P.addDays(w.start, 6), { day: 'numeric', month: 'short' }) }) },
     { title: 'Phase', width: 2.1, cell: (w) => ({ text: phaseLabel(w), swatch: w.cutback ? lighten(C[w.phase], 0.45) : C[w.phase] }) },
     { title: 'Planned', width: 1.2, align: 'right', cell: (w) => ({ text: fmtVol(w.total, units), weight: w.phase === 'peak' ? 'bold' : 'regular' }) },
-    { title: 'Race', width: 3.2, cell: (w) => ({ text: w.races.map((r) => `${r.name || r.dist} (${r.priority})`).join(', '), color: C.race, weight: 'bold' }) },
+    { title: 'Race', width: 3, cell: (w) => ({ text: w.races.map((r) => `${r.name || r.dist} (${r.priority})`).join(', '), color: C.race, weight: 'bold' }) },
   ], plan, { size: 8.5, rowH: 14.5 });
 
   L.finish(`Generated ${D.fmt(now, { day: 'numeric', month: 'long', year: 'numeric' })}`);
