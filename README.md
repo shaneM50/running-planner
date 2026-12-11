@@ -39,6 +39,7 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 - **PDF export.** Download or share the overall plan (races, the year's chart and a week-by-week table, without workout details), or a single week with every session and full workout instructions.
 - **Works on any screen.** Designed for phones, tablets and desktops, with large touch targets on touch screens.
 - **Email sign-in with password recovery.** Each person signs in with their email address and has their own plan and custom workouts. Forgotten passwords are reset with an emailed link.
+- **Add it to your home screen.** It opens like an app: full screen, with its own icon. It needs an internet connection, as in the browser.
 - **Light and dark mode.** Follows your device setting, or choose Light or Dark on the Account page.
 
 ---
@@ -211,6 +212,11 @@ Everything works the same on a phone:
 The **Account** tab shows the email you're signed in with and whether it's confirmed, and lets you:
 
 - **Change your email address.** We send a link to the new address. Until you click it, you keep signing in with your current address, so a typo can't lock you out. Once confirmed, you sign in with the new address and the old one gets an email saying it was changed. **Cancel the change** stops a change that's waiting.
+- **Install the app.** Adds it to your home screen (or desktop) so it opens like an app, full screen with its own icon:
+  - **Chrome, Edge and Android:** use the **Install the app** button on the Account page, or the browser's **Install app** menu item.
+  - **iPhone and iPad:** in Safari, tap **Share**, then **Add to Home Screen**. The Account page shows these steps on an iPhone.
+
+  The installed app needs an internet connection, just like the website. Opened without one, it shows a "You're offline" screen with **Try again**. If a change can't be saved because the connection drops, it says so and saves as soon as you're back online; keep the app open until then.
 - **Appearance.** Choose **Match my device** (the default), **Light** or **Dark**. The choice is remembered on each device, so you can have dark on your phone and light on your laptop, and it applies as soon as the page opens.
 - **Download your data.** **Download my data** saves everything you've put in the app as a JSON file: settings, races, plan, notes, logged runs and custom workouts. Keep it as a backup.
 - **Import from a file.** Choose a file you downloaded, check the summary, and click **Import**. It replaces your current plan and adds the file's custom workouts. Workouts you already have aren't duplicated, and days in the plan that used them are updated to match. It works in a new account too.
@@ -354,6 +360,7 @@ Browser                                  Server (Node.js)
 ```
 
 - **Finished weeks are saved as snapshots.** When the app loads, any week that has ended gets a snapshot of its plan stored with it (`frozen`: phase, distance, long run and days). The plan uses the snapshot for that week instead of recalculating it, and grows the following weeks on from it. Snapshots take about half a kilobyte a week, so ten years of history is around 240 KB.
+- **Installable, but online.** `manifest.webmanifest` and the icons let browsers install the app. The service worker (`sw.js`) is deliberately minimal: it only keeps `offline.html` and one icon, so pages and data always come from the server. The server fills in the worker's version from a fingerprint of `public/`, so each deploy refreshes the offline page.
 - **Weeks are stored by date.** Each week's notes, logs and edits are saved under the date of its Monday (for example `2026-12-07`), not its position in the plan, so they stay with the right week whatever the start date. Plans saved by earlier versions, which numbered their weeks, are converted automatically when they load.
 - **The plan is computed in the browser.** The server stores only your inputs: settings, races, overrides, ticks, notes and swaps. These are saved as a single JSON document per user. The plan is rebuilt from them each time, so improving the logic in `plan.js` improves everyone's plan without migrating any data.
 - **The workout library lives in the database.** Built-in workouts are written from `exercises.seed.js` every time the server starts, so edits to that file roll out automatically. Custom workouts are rows belonging to a user. Plans refer to workouts by a stable `slug`, so renaming a workout never breaks a plan.
@@ -649,6 +656,7 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - security headers and blocking attempts to read files outside `public/`
 - database restarts
 - the per-account limit on wrong passwords: refusing even the right password once reached, not helped by changing address or letter case, leaving other accounts alone, treating unknown emails the same, cleared by a correct password or a reset, and covering password changes and account deletion
+- installing the app: the manifest and its icons (checked against their real sizes), the service worker's version and caching, the offline page, the security policy, and the page's phone settings
 - downloading and importing data: everything included except secrets, importing into a new account with workouts recreated and the plan pointed at them, no duplicates on re-import, and damaged files rejected
 - deleting an account: password required, all of its data removed, other accounts untouched, and the email free to sign up again
 - PDF downloads: sign-in required, saving first, file names, week numbers, notes, and other users' workouts never appearing in your PDF
@@ -690,6 +698,10 @@ running-planner/
 ├── public/                Everything the browser loads
 │   ├── index.html         Page structure: sign-in, plan and library views
 │   ├── plan.js            Training plan logic (no DOM; shared with tests)
+│   ├── sw.js              Service worker: makes the app installable and shows the offline page
+│   ├── offline.html       Shown when the app is opened with no connection
+│   ├── manifest.webmanifest  App name, colours and icons for installing
+│   ├── icons/             App icons (home screen, Android, iPhone, favicon)
 │   ├── theme.js           Applies your Light or Dark choice before the page draws
 │   ├── app.js             Rendering, interactions, API calls, saving
 │   └── styles.css         Styles, light and dark themes

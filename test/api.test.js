@@ -149,7 +149,7 @@ describe('request handling', () => {
 describe('plans', () => {
   test('a new user has no saved plan', async () => {
     const c = await signedIn(srv.base);
-    assert.deepEqual((await c.get('/api/plan')).json, { data: null });
+    assert.deepEqual((await c.get('/api/plan')).json, { data: null, updatedAt: null });
   });
 
   test('a saved plan comes back exactly', async () => {
@@ -757,5 +757,48 @@ describe('PDFs for a plan longer than a year', () => {
     assert.equal(r.status, 200);
     const { pdfText } = require('./helpers');
     assert.match(pdfText(Buffer.from(await r.arrayBuffer())).join('\n'), /March 2027/);
+  });
+});
+
+describe('installing the app (home screen)', () => {
+  test('the manifest is served, names the app and lists icons that exist', async () => {
+    const r = await fetch(srv.base + '/manifest.webmanifest');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /application\/manifest\+json/);
+    const m = await r.json();
+    assert.equal(m.display, 'standalone');
+    assert.equal(m.start_url, '/');
+    assert.ok(m.icons.some((i) => i.sizes === '192x192') && m.icons.some((i) => i.sizes === '512x512') && m.icons.some((i) => i.purpose === 'maskable'));
+    for (const icon of m.icons) {
+      const ir = await fetch(srv.base + icon.src);
+      assert.equal(ir.status, 200, icon.src);
+      assert.equal(ir.headers.get('content-type'), 'image/png');
+      const buf = Buffer.from(await ir.arrayBuffer());
+      const [w, h] = [buf.readUInt32BE(16), buf.readUInt32BE(20)]; // PNG width and height
+      assert.equal(`${w}x${h}`, icon.sizes, icon.src);
+    }
+  });
+
+  test('the service worker is served fresh, with the app version filled in', async () => {
+    const r = await fetch(srv.base + '/sw.js');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /javascript/);
+    assert.equal(r.headers.get('cache-control'), 'no-cache');
+    const text = await r.text();
+    assert.ok(!text.includes('__VERSION__'));
+    assert.match(text, /const VERSION = '[0-9a-f]{12}'/);
+  });
+
+  test('the offline page and its icon are there for the service worker to keep', async () => {
+    const r = await fetch(srv.base + '/offline.html');
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), /You’re offline/);
+    assert.equal((await fetch(srv.base + '/icons/apple-touch-icon.png')).status, 200);
+  });
+
+  test('the security policy allows the service worker and manifest', async () => {
+    const csp = (await fetch(srv.base + '/')).headers.get('content-security-policy');
+    assert.match(csp, /worker-src 'self'/);
+    assert.match(csp, /manifest-src 'self'/);
   });
 });

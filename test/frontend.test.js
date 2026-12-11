@@ -130,3 +130,25 @@ describe('getting started', () => {
     assert.ok(!/last three/.test(fn));
   });
 });
+
+describe('home screen app', () => {
+  test('the page links the manifest, icons and phone settings', () => {
+    const head = html.slice(0, html.indexOf('</head>'));
+    for (const bit of ['rel="manifest" href="/manifest.webmanifest"', 'rel="apple-touch-icon"', 'name="theme-color"', 'name="apple-mobile-web-app-capable" content="yes"', 'viewport-fit=cover']) {
+      assert.ok(head.includes(bit), bit);
+    }
+  });
+
+  test('the service worker only keeps the offline page: the app itself always loads from the server', () => {
+    const sw = read('sw.js');
+    const files = JSON.parse(/const FILES = (\[[^\]]*\])/.exec(sw)[1].replace(/'/g, '"'));
+    assert.deepEqual(files, ['/offline.html', '/icons/icon-192.png']);
+    for (const f of files) assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', f)), f);
+    assert.ok(!/caches\.match\('\/'\)/.test(sw), 'no cached copy of the app');
+  });
+
+  test('app.js registers the service worker and offers installing', () => {
+    assert.match(app, /navigator\.serviceWorker\.register\('\/sw\.js'\)/);
+    assert.match(app, /beforeinstallprompt/);
+  });
+});

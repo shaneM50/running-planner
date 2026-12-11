@@ -11,13 +11,22 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (d, o) => d.toLocaleDateString(undefined, o || { day: 'numeric', month: 'short' });
 
+const OFFLINE_MSG = 'You’re offline. Connect to the internet and try again.';
 async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(path, {
-    method,
-    credentials: 'same-origin',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    // No connection (or the server couldn't be reached at all).
+    const err = new Error(OFFLINE_MSG);
+    err.offline = true;
+    throw err;
+  }
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty body */ }
   if (!res.ok) {
@@ -497,17 +506,22 @@ function renderPlan() { renderSettings(); renderRaces(); renderLegend(); refresh
 function clampToday() { genPlan(); winStart = null; return Math.min(PLAN.length - 1, Math.max(0, todayIdx())); }
 
 /* ---------- saving ---------- */
-let saveT = null, saving = Promise.resolve();
+let saveT = null, saving = Promise.resolve(), unsaved = false;
+// Back online with a change that didn't save: save it now.
+window.addEventListener('online', () => { if (unsaved && me) saveNow(); });
 const status = (t) => { $('#status').textContent = t; };
 /** Send the current plan to the server now. Resolves true if it saved. */
 function saveNow() {
   clearTimeout(saveT); saveT = null;
   const snapshot = JSON.parse(JSON.stringify(state));
   saving = saving.then(async () => {
-    try { await api('/api/plan', { method: 'PUT', body: { data: snapshot } }); status('Saved'); return true; }
+    try { await api('/api/plan', { method: 'PUT', body: { data: snapshot } }); unsaved = false; status('Saved'); return true; }
     catch (e) {
       if (e.status === 401) { signedOut(); return false; }
-      status('Couldn’t save: ' + e.message + '. Your next change will try again.');
+      unsaved = true;
+      status(e.offline
+        ? 'You’re offline, so your latest change isn’t saved yet. It will save as soon as you’re back online. Keep this page open until then.'
+        : 'Couldn’t save: ' + e.message + '. Your next change will try again.');
       return false;
     }
   });
@@ -570,7 +584,7 @@ async function prepareExport() {
     share.hidden = !(navigator.canShare && navigator.canShare({ files: [exportFile] }));
     st.textContent = `Ready: ${name}, ${Math.max(1, Math.round(blob.size / 1024))} KB`;
   } catch (e) {
-    if (job === exportJob) st.textContent = 'Couldn’t make the PDF: ' + e.message;
+    if (job === exportJob) st.textContent = 'Couldn’t make the PDF: ' + (e instanceof TypeError ? OFFLINE_MSG : e.message);
   }
 }
 
@@ -1315,8 +1329,42 @@ modal.addEventListener('submit', (ev) => {
   }
 });
 
+/* ---------- installing the app ---------- */
+// The service worker makes the app installable and shows a friendly page
+// when it's opened with no connection. See sw.js.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* installing just won't be offered */ });
+}
+let installPrompt = null;
+const isStandalone = () => (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function renderInstall() {
+  const text = $('#installText'), row = $('#installRow');
+  row.hidden = true;
+  if (isStandalone()) { text.textContent = 'You’re using the installed app.'; return; }
+  if (installPrompt) {
+    text.textContent = 'Add it to your home screen or desktop to open it like an app: full screen, with its own icon. It needs an internet connection, as it does in the browser.';
+    row.hidden = false;
+  } else if (isIOS()) {
+    text.innerHTML = 'To add it to your home screen: in Safari, tap the <strong>Share</strong> button, then <strong>Add to Home Screen</strong>. It opens like an app, full screen with its own icon, and needs an internet connection as it does in the browser.';
+  } else {
+    text.innerHTML = 'To add it to your home screen, open your browser’s menu and choose <strong>Install app</strong> or <strong>Add to Home Screen</strong>. It opens like an app, full screen with its own icon, and needs an internet connection as it does in the browser.';
+  }
+}
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; renderInstall(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; renderInstall(); toast('Installed. Open it from your home screen.'); });
+$('#installBtn').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  try { await installPrompt.userChoice; } catch (e) { /* dismissed */ }
+  installPrompt = null; renderInstall();
+});
+renderInstall();
+
 /* ---------- boot ---------- */
 (async function boot() {
+  // Arriving from the offline page's "Try again": tidy the address.
+  if (/[?&]retry=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);
   let user = null;
   try {
     const r = await api('/api/me');
