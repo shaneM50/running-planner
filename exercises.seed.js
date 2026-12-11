@@ -50,7 +50,7 @@ module.exports = [
     purpose: 'Develops endurance, fat burning and the mental habit of running for a long time. The most important run of the week for distance races.',
     steps: ['Start very easily.', 'Hold a steady, conversational effort throughout.', 'Practise drinking and, on runs over 90 minutes, fuelling.'],
     effort: 'RPE 3–5. Conversational until the last few kilometres, when it naturally feels harder.',
-    tips: ['Cap long runs around 2.5–3 hours for marathon training; beyond that recovery costs outweigh the gains.', 'Plan a route with water access.']
+    tips: ['Keep it to about 2.5 hours, even if that’s short of the planned distance: Jack Daniels’ cap for recreational runners, which UESCA cites. Tap the day’s distance to shorten it.', 'Plan a route with water access.']
   },
   {
     slug: 'long-run-steady-finish', name: 'Long run with steady finish', category: 'long',
@@ -58,7 +58,7 @@ module.exports = [
     purpose: 'Teaches you to push when tired, a key skill late in any race.',
     steps: ['Run the bulk of the distance at easy effort.', 'For the final 15 minutes, lift to steady effort, around marathon to half-marathon pace.', 'Cool down with a few minutes of walking.'],
     effort: 'Easy (RPE 4) for most, then RPE 6–7 for the finish.',
-    tips: ['Keep the early part honest and easy so the finish is quality.', 'This should feel strong, not desperate.']
+    tips: ['Keep the early part honest and easy so the finish is quality.', 'This should feel strong, not desperate.', 'Keep it to about 2.5 hours, even if that’s short of the planned distance: Jack Daniels’ cap for recreational runners, which UESCA cites. Tap the day’s distance to shorten it.']
   },
   {
     slug: 'long-run-short', name: 'Shorter long run', category: 'long',
@@ -74,7 +74,7 @@ module.exports = [
     purpose: 'The most race-specific marathon session: rehearses pace, fuelling and kit on tired legs.',
     steps: ['Run easily for the first half.', 'Run 30–45 minutes at goal marathon pace.', 'Finish with easy running for the rest of the distance.'],
     effort: 'Marathon pace should feel controlled, around RPE 6. You could speak in short sentences.',
-    tips: ['Practise your exact race-day gels, drinks and shoes.', 'If goal pace feels hard today, your goal may need adjusting; that is useful information.']
+    tips: ['Practise your exact race-day gels, drinks and shoes.', 'If goal pace feels hard today, your goal may need adjusting; that is useful information.', 'Keep it to about 2.5 hours, even if that’s short of the planned distance: Jack Daniels’ cap for recreational runners, which UESCA cites. Tap the day’s distance to shorten it.']
   },
   {
     slug: 'long-run-hmp', name: 'Long run with half-marathon-pace finish', category: 'long',
@@ -219,5 +219,21 @@ module.exports = [
     steps: ['Warm up 5 minutes.', 'For example, 3 rounds of: 10 squats, 10 lunges per leg, 15 single-leg calf raises per leg, 30 second plank, 10 glute bridges.', 'Rest 1 minute between rounds.'],
     effort: 'Challenging but with good form throughout.',
     tips: ['Do it whenever suits you: on your quality session day keeps easy days easy, on an easy run day suits some people better, and with 3 or fewer run days it can have a day of its own.', 'On a day you also run, do strength later in the day, at least 6 hours after the run.', 'Avoid the day before a quality session or the long run.', 'Keep it light in taper weeks.', 'Add weight gradually as it gets easier.']
+  },
+  {
+    slug: 'strength-light', name: 'Light strength (taper)', category: 'strength',
+    summary: 'A smaller, easier strength session for the first week of a marathon taper.',
+    purpose: 'Keeps the habit and some muscle tension without tiring your legs before the race.',
+    steps: ['Warm up 5 minutes.', 'For example, 1–2 rounds of: 10 squats, 10 glute bridges, 30 second plank, 10 push-ups. Body weight only.', 'Rest as long as you like between rounds.'],
+    effort: 'Easy: stop well short of tiring. You should feel better afterwards, not sore.',
+    tips: ['UESCA notes there’s little research on tapering strength training, so treat this as a rough guideline: limited lower-body work is fine in the first week of a marathon taper, then it should stop.', 'Don’t add anything new or go heavier during a taper.', 'On a day you also run, do it later in the day, at least 6 hours after the run.']
+  },
+  {
+    slug: 'strength-core', name: 'Core and upper body (light)', category: 'strength',
+    summary: 'A short core and upper-body session with no leg work, for taper and race weeks.',
+    purpose: 'Keeps the habit going while your legs freshen up for the race.',
+    steps: ['Warm up 5 minutes.', 'For example, 2 rounds of: 30 second plank, 20 second side plank each side, 10 dead bugs each side, 10 push-ups (or knee push-ups), 10 band or dumbbell rows.', 'Rest as long as you like between rounds.'],
+    effort: 'Easy and reduced: stop well short of tiring.',
+    tips: ['UESCA notes there’s little research on tapering strength training, so these are rough guidelines: no lower-body strength during a 5K, 10K or half marathon taper; core and upper body can continue throughout, in limited amounts and at reduced intensity.', 'Nothing new during a taper: don’t start a strength programme or add high-intensity work.', 'On a day you also run, do it later in the day, at least 6 hours after the run.']
   }
 ];

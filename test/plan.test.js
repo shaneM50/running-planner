@@ -837,15 +837,12 @@ describe('after a race: volume before intensity', () => {
 
 
 describe('weekly strength session', () => {
-  const strengthDays = (state, plan, i) => daysOf(state, plan, i).map((d, k) => (d.extras.some((e) => e.slug === 'strength') ? k : null)).filter((k) => k != null);
+  const strengthDays = (state, plan, i) => daysOf(state, plan, i).map((d, k) => (d.extras.some((e) => /^strength/.test(e.slug)) ? k : null)).filter((k) => k != null);
 
-  test('one in every week of the plan except race week', () => {
+  test('one in every week of the plan, race weeks included', () => {
     const state = makeState({ races: [race(20), race(36, { dist: 'Half marathon' })] });
     const plan = P.genPlan(state);
-    for (const w of plan) {
-      const n = strengthDays(state, plan, w.i).length;
-      assert.equal(n, w.phase === 'race' ? 0 : 1, `week ${w.i} (${w.phase})`);
-    }
+    for (const w of plan) assert.equal(strengthDays(state, plan, w.i).length, 1, `week ${w.i} (${w.phase})`);
   });
 
 
@@ -1094,7 +1091,7 @@ describe('B races: run to finish, but still built for', () => {
 });
 
 describe('strength placement: hard days hard, easy days easy', () => {
-  const strengthOn = (state, plan, i) => daysOf(state, plan, i).findIndex((d) => d.extras.some((e) => e.slug === 'strength'));
+  const strengthOn = (state, plan, i) => daysOf(state, plan, i).findIndex((d) => d.extras.some((e) => /^strength/.test(e.slug)));
 
   test('with 4 or more run days, goes on the quality session day when the week has one', () => {
     for (let days = 4; days <= 7; days++) {
@@ -1132,3 +1129,64 @@ describe('strength placement: hard days hard, easy days easy', () => {
     assert.notEqual(k, P.mod7(state.settings.longDay - 1));
   });
 });
+
+describe('strength during a taper (UESCA’s rough guidelines)', () => {
+  const strengthIn = (state, plan, i) => {
+    const days = daysOf(state, plan, i);
+    const k = days.findIndex((d) => d.extras.some((e) => /^strength/.test(e.slug)));
+    return k < 0 ? null : { day: k, slug: days[k].extras.find((e) => /^strength/.test(e.slug)).slug };
+  };
+
+  test('5K, 10K and half marathon: no lower-body strength in the taper, only light core and upper body', () => {
+    for (const dist of ['5K', '10K', 'Half marathon']) {
+      const state = makeState({ races: [race(20, { dist })] });
+      const plan = P.genPlan(state);
+      for (const w of plan.filter((x) => x.phase === 'taper')) assert.equal(strengthIn(state, plan, w.i).slug, 'strength-core', `${dist} week ${w.i}`);
+    }
+  });
+
+  test('marathon: limited lower-body work in the first taper week, then core and upper body only', () => {
+    const state = makeState({ races: [race(20, { dist: 'Marathon' })] });
+    const plan = P.genPlan(state);
+    assert.deepEqual(plan.filter((w) => w.phase === 'taper').map((w) => strengthIn(state, plan, w.i).slug), ['strength-light', 'strength-core']);
+  });
+
+  test('race week: light core and upper body, at least 3 days before the race, or none if the race is too early in the week', () => {
+    const sun = makeState({ races: [race(20, { weekday: 6 })] });
+    const p1 = P.genPlan(sun);
+    const s1 = strengthIn(sun, p1, 20);
+    assert.equal(s1.slug, 'strength-core');
+    assert.ok(s1.day <= 6 - 3);
+    const tue = makeState({ settings: { days: 6 }, races: [race(20, { weekday: 1, dist: '10K' })] });
+    assert.equal(strengthIn(tue, P.genPlan(tue), 20), null);
+  });
+
+  test('B races: core and upper body only in their lighter week', () => {
+    const state = makeState({ races: [race(12, { dist: 'Marathon', priority: 'B' }), race(30)] });
+    const plan = P.genPlan(state);
+    assert.equal(strengthIn(state, plan, 11).slug, 'strength-core');
+  });
+
+  test('normal strength comes back after the race', () => {
+    const state = makeState({ races: [race(20, { dist: 'Half marathon' })] });
+    const plan = P.genPlan(state);
+    assert.equal(strengthIn(state, plan, 22).slug, 'strength');
+  });
+
+  test('taper weeks explain the strength rule, and say nothing new', () => {
+    const plan = P.genPlan(makeState({ races: [race(20, { dist: 'Marathon' })] }));
+    const [first, second] = plan.filter((w) => w.phase === 'taper');
+    assert.match(P.describeWeek(first), /light session this week/);
+    assert.match(P.describeWeek(second), /core and upper body only/);
+    assert.match(P.describeWeek(second), /Nothing new/);
+  });
+
+  test('the light taper sessions exist in the library and carry the guidance', () => {
+    for (const slug of ['strength-light', 'strength-core']) {
+      assert.equal(EX[slug].category, 'strength');
+      assert.ok(EX[slug].tips.some((t) => /little research/.test(t)), slug);
+    }
+    assert.ok(!/squat|lunge|calf/i.test(EX['strength-core'].steps.join(' ')), 'no leg work in the core and upper body session');
+  });
+});
+

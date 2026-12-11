@@ -242,6 +242,20 @@ function genPlan(state, { exercises } = {}) {
     span.slice(peakN, peakN + buildN).forEach((w) => { weeks[w].phase = 'build'; owner[w] = 'A'; });
   }
 
+  // Strength in taper and race weeks (UESCA's rough guidelines; little
+  // research exists): no lower-body work in a 5K, 10K or half marathon taper;
+  // for a marathon, limited lower-body work in the first taper week only.
+  // Core and upper body can continue throughout, lighter than usual.
+  for (const w of weeks) {
+    if (w.phase === 'race') { w.strengthSlug = 'strength-core'; continue; }
+    if (w.phase !== 'taper') continue;
+    let j = w.i + 1;
+    while (j < N && !weeks[j].races.length) j++;
+    const r = j < N ? weeks[j].races[0] : null;
+    const firstTaperWeek = w.i === 0 || weeks[w.i - 1].phase !== 'taper';
+    w.strengthSlug = r && r.priority === 'A' && r.dist === 'Marathon' && firstTaperWeek ? 'strength-light' : 'strength-core';
+  }
+
   // Phases the runner chose for particular weeks. Race weeks always stay race weeks.
   for (const w of weeks) {
     const choice = state.weeks[w.i] && state.weeks[w.i].phase;
@@ -444,6 +458,11 @@ function describeWeek(w) {
   if (w.returnWeek && w.phase === 'base') {
     return 'Back to base volume after the race, not back to peak, with one light workout. Bring volume back first and intensity after it: stacking both too soon is where most post-race injuries come from.' + listen;
   }
+  if (w.phase === 'taper') {
+    return PH.taper.desc + (w.strengthSlug === 'strength-light'
+      ? ' Strength: a light session this week (a little lower-body work, body weight only), then core and upper body only until the race.'
+      : ' Strength: core and upper body only, lighter than usual: no lower-body work until after the race.') + ' Nothing new during a taper.';
+  }
   return PH[w.phase].desc;
 }
 
@@ -540,14 +559,15 @@ function sessions(wk, { state, plan, exercises = {} }) {
   // One strength session a week in base, build and peak weeks, added to a
   // day alongside a run so mileage and rest days stay the same.
   const sDay = strengthDay(wk, days, state);
-  if (sDay != null) days[sDay].extras.unshift({ slug: 'strength', auto: true, isRun: false, dist: 0 });
+  if (sDay != null) days[sDay].extras.unshift({ slug: wk.strengthSlug || 'strength', auto: true, isRun: false, dist: 0 });
   return days;
 }
 
 /** Weeks that can be made easier, and that build toward a race. */
 const TRAINING_PHASES = ['base', 'build', 'peak'];
-/** Strength is part of every week's plan, except race week. */
-const STRENGTH_PHASES = ['base', 'build', 'peak', 'taper', 'recovery'];
+/** Strength is part of every week's plan (light, core and upper body only, around a race). */
+const STRENGTH_PHASES = ['base', 'build', 'peak', 'taper', 'recovery', 'race'];
+const isStrength = (slug) => /^strength/.test(slug);
 
 /** Which day gets the week's strength session, or null for none. */
 function strengthDay(wk, days, state) {
@@ -555,13 +575,21 @@ function strengthDay(wk, days, state) {
   if (choice === 'none') return null;
   if (!STRENGTH_PHASES.includes(wk.phase)) return null;
   // Already doing strength this week (as a day's session or an added one)? Then it's covered.
-  if (days.some((d) => d.slug === 'strength' || (d.extras || []).some((e) => e.slug === 'strength'))) return null;
+  if (days.some((d) => isStrength(d.slug) || (d.extras || []).some((e) => isStrength(e.slug)))) return null;
   const n = Number(choice);
   if (choice !== undefined && choice !== null && choice !== '' && Number.isInteger(n) && n >= 0 && n < 7) {
     return days[n].slug === 'race-day' ? null : n; // the runner's pick, on any day
   }
   const L = state.settings.longDay;
   const isEasy = (k) => ['easy-run', 'strides', 'hill-sprints', 'recovery-run'].includes(days[k].slug);
+  // Race week: a light core and upper-body session early in the week, at
+  // least 3 days before the race, or none if the race comes too early.
+  if (wk.phase === 'race') {
+    const raceDay = days.findIndex((d) => d.slug === 'race-day');
+    for (let k = 0; k <= raceDay - 3; k++) if (isEasy(k)) return k;
+    for (let k = 0; k <= raceDay - 3; k++) if (days[k].slug === 'rest') return k;
+    return null;
+  }
   // A sensible default the runner can move: never the day before a quality
   // session or the long run, so they go into those fresh.
   const order = [2, 3, 4, 1, 5].map((o) => mod7(L + o)); // counting on from the long run
@@ -592,7 +620,7 @@ function catOf(slug) {
   if (['easy-run', 'strides', 'hill-sprints', 'shakeout'].includes(slug)) return 'easy';
   if (slug === 'recovery-run') return 'recovery';
   if (slug === 'cross-training') return 'cross';
-  if (slug === 'strength') return 'strength';
+  if (isStrength(slug)) return 'strength';
   return 'workout';
 }
 

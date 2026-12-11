@@ -30,9 +30,9 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 - **Plans built around your races.** A races get a full build, peak and taper. B races get a short taper. C races are treated as training runs. Recovery weeks follow automatically.
 - **Coaching-guide progression.** Each race distance sets a peak weekly volume and peak long run. Mileage rises only as fast as it needs to get there, never above UESCA's maximum weekly increase, with a recovery week after every three build weeks. If a race is too soon to build safely, the plan says so.
 - **Several workouts per day.** Add any workout from your library to a day, such as strength or cross-training after an easy run, or a second run with its own distance.
-- **A strength session every week** (except race week), added to a day alongside a run, so it doesn't change your mileage.
+- **A strength session every week**, added to a day alongside a run so it doesn't change your mileage, and lighter around races, following UESCA's taper guidelines.
 - **Day-by-day sessions.** Each week is split into runs based on how many days you run and which day you do your long run. The first four weeks are all easy; after that there's one quality session a week at most: strides in base, intervals (5K, 10K) or tempo (half, marathon) in build, race-pace work in peak, sharpeners in the taper.
-- **Workout library.** 27 built-in workouts, each with a summary, purpose, step-by-step instructions, effort guide and tips. Add your own or copy and customise a built-in one.
+- **Workout library.** 29 built-in workouts, each with a summary, purpose, step-by-step instructions, effort guide and tips. Add your own or copy and customise a built-in one.
 - **Swap any day.** Replace a planned workout with anything from the library. The week's distance is rebalanced across the other days.
 - **Training log.** Tick off sessions, record actual weekly mileage, and keep notes for each week.
 - **Your own adjustments.** Override any week's planned mileage. Switch between kilometres and miles at any time.
@@ -113,12 +113,22 @@ The week panel shows:
 
 **Several workouts on a day.** Each day lists its workouts. The first is the one the plan chose (or one you swapped in). Under it, **+ Add workout** opens your workout library: search or browse, and pick one to add to that day. Runs you add get their own distance box, and their distance counts toward the week's total and its bar in the chart. Other workouts, like strength or cross-training, have no distance. Remove an added workout with its **×**. Ticking a day marks all of its workouts done, and fills in **Actually ran** with the day's total distance.
 
-**Strength training.** Every week except race week includes one strength session ("Strength for runners": squats, lunges, calf raises, core), listed on a day alongside a run. Click it for the full routine. Where it goes by default:
+**Strength training.** Every week includes one strength session ("Strength for runners": squats, lunges, calf raises, core), listed on a day alongside a run. Click it for the full routine. Where it goes by default:
 - **3 run days:** it gets a day of its own, a rest day that isn't the day before the quality session or the long run. With a Sunday long run, that's Friday.
 - **4 or more run days:** it goes on the quality session day, which keeps easy days easy.
 - **Weeks without a quality session** (the first four weeks, recovery weeks and after a race): an easy day that isn't the day before the long run.
 
-On a day you also run, do strength later in the day, at least 6 hours after the run. It's never placed the day before a quality session or the long run. These are only defaults: some people prefer strength after an easy run, so move it wherever suits you. Race week doesn't have one, so your legs are fresh; add one yourself if you want it.
+On a day you also run, do strength later in the day, at least 6 hours after the run. It's never placed the day before a quality session or the long run. These are only defaults: some people prefer strength after an easy run, so move it wherever suits you. 
+
+**Strength in a taper.** UESCA notes there's little research on tapering strength training for runners, so it offers rough guidelines, which the plan follows:
+
+| Week | 5K, 10K, half marathon | Marathon |
+| --- | --- | --- |
+| First taper week | Core and upper body (light): no lower-body work | Light strength (taper): limited lower-body work, body weight only |
+| Second taper week | (no second week) | Core and upper body (light) |
+| Race week | Core and upper body (light), at least 3 days before the race | Same |
+
+B races get Core and upper body (light) in their lighter week. If a race falls too early in race week to leave 3 days, there's no strength session that week. Taper and race weeks say this in their description, and the two light sessions carry the guidance as tips. Nothing new during a taper: don't start a strength programme or add high-intensity work. Normal strength comes back after the race.
 
 To change it for a week, remove it with **×** and, if you want it on a different day, add Strength for runners to that day with **+ Add workout**. Adding strength to any day yourself replaces the automatic one for that week.
 
@@ -216,7 +226,7 @@ The training logic lives in `public/plan.js`. It runs in the browser, so the pla
 | Half marathon | 18 km | 40 km | 2 weeks before | 1 week + race week |
 | Marathon | 30 km | 55 km | 3 weeks before | 2 weeks + race week |
 
-With 3 run days, peak weekly volume is 5% lower so midweek runs don't get too long. If you already run more than a race's peak, your volume holds rather than rising (a 5K doesn't need a 60 km week). For marathons, recreational runners should keep long runs to about 2.5 hours even if that falls short of 30 km.
+With 3 run days, peak weekly volume is 5% lower so midweek runs don't get too long. If you already run more than a race's peak, your volume holds rather than rising (a 5K doesn't need a 60 km week). For marathons, recreational runners should keep long runs to about 2.5 hours even if that falls short of 30 km (Jack Daniels' guidance, which UESCA cites). The app doesn't know your pace, so it can't apply this itself: the long run workouts used in marathon training carry it as a tip, and you can shorten a long run by tapping its distance.
 
 **Phases.** The plan works backwards from each A race: race week, the taper before it, and before that up to 3 weeks of peak and 8 of build. Each B race gets a single lighter week before it. After each race comes a reverse taper (below), and after an A race, a first week back at base.
 
@@ -559,7 +569,8 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - rest days on both sides of the long run for 3–5 run days, for every long-run day, with a shakeout the day before a race
 - several workouts per day: added workouts, added runs counting toward the week, and nonsense being ignored
 - choosing an easier week, or turning an automatic one into a normal week
-- the weekly strength session: one every week except race week, a day of its own with 3 run days, otherwise on the quality session day when there is one, never on or the day before the long run for any setup, and moving, skipping or switching it off
+- strength in a taper: core and upper body only for 5K to half marathon, light lower-body work only in a marathon's first taper week, race week sessions at least 3 days before the race, and normal strength after it
+- the weekly strength session: one every week, a day of its own with 3 run days, otherwise on the quality session day when there is one, never on or the day before the long run for any setup, and moving, skipping or switching it off
 - choosing a phase for a week, including race weeks staying fixed
 - changing a run's distance: only that run changing, totals updating, and rest or race days staying fixed
 - that every workout the planner uses exists in the library
