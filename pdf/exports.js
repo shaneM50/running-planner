@@ -340,6 +340,7 @@ function buildWeekPdf({ state, exercises, weekIndex, locale, includeNotes = fals
       L.gap(5);
       const section = (title, body) => { L.ensure(30); L.page.text(L.margin, L.y, title, { size: 9.5, weight: 'bold' }); L.y += 13; body(); L.gap(5); };
       if (e.purpose) section('Why', () => L.text(e.purpose, { size: 9.5, lineGap: 1.4 }));
+      if (e.category === 'workout') section('Fitting it into the day', () => L.text('Do the main set as written, then fill the rest of the day’s distance with easy running, split between the warm-up and cool-down. If the main set and a 10-minute warm-up already come to more than the day’s distance, run the workout as written and trim an easy run later in the week.', { size: 9.5, lineGap: 1.4 }));
       if (e.steps && e.steps.length) section('How to do it', () => L.list(e.steps, { numbered: true }));
       if (e.effort) section('Effort', () => L.text(e.effort, { size: 9.5, lineGap: 1.4 }));
       if (e.tips && e.tips.length) section('Tips', () => L.list(e.tips));

@@ -216,6 +216,8 @@ module.exports = [
     slug: 'strength', name: 'Strength for runners', category: 'strength',
     summary: '30 minutes of basic strength work: squats, lunges, calf raises, core.',
     purpose: 'Stronger muscles and tendons make you more resilient and economical.',
-    steps: ['Warm up 5 minutes.', 'For example, 3 rounds of: 10 squats, 10 lunges per leg, 15 single-leg calf raises per leg, 30 second plank, 10 glute bridges.', 'Rest 1 minute between rounds.'],    effort: 'Challenging but with good form throughout.',
-    tips: ['Avoid the day before a quality session or the long run.', 'Add weight gradually as it gets easier.']  }
+    steps: ['Warm up 5 minutes.', 'For example, 3 rounds of: 10 squats, 10 lunges per leg, 15 single-leg calf raises per leg, 30 second plank, 10 glute bridges.', 'Rest 1 minute between rounds.'],
+    effort: 'Challenging but with good form throughout.',
+    tips: ['Do strength on your quality session day, after the run (a few hours later if you can), so easy days stay easy.', 'Avoid the day before a quality session or the long run.', 'Keep it light in taper weeks.', 'Add weight gradually as it gets easier.']
+  }
 ];

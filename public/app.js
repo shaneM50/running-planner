@@ -473,6 +473,12 @@ function showExercise(slug, ctx) {
     }).join('');
     dayBox = `<div class="daybox">
       <p><strong>${DN_LONG[ctx.day]} ${esc(fmt(addDays(w.start, ctx.day)))}</strong>${day.dist ? `: ${day.dist} ${U()}` : ''}${day.swapped ? `. Planned: ${esc(exName(day.planned))}` : ''}</p>
+      ${day.dist && e.category === 'workout' ? `<div><strong>How to run it</strong>
+        <ol>
+          <li>Do the main set as written.</li>
+          <li>Fill the rest of the ${day.dist} ${U()} with easy running. Warm up first and cool down after, splitting the remaining distance between them.</li>
+        </ol>
+        <p class="small muted">If the main set and a 10-minute warm-up already come to more than ${day.dist} ${U()}, run the workout as written and trim an easy run later in the week.</p></div>` : ''}
       ${slug === 'race-day' ? '' : `<label class="f">Do a different workout this day<select id="swapSel" data-week="${ctx.week}" data-day="${ctx.day}">${options}</select></label>
       ${day.swapped ? `<button class="link" id="unswap" data-week="${ctx.week}" data-day="${ctx.day}">Go back to the planned workout</button>` : ''}`}
     </div>`;
