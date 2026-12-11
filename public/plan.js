@@ -10,7 +10,9 @@
 'use strict';
 
 /* ---------- constants ---------- */
-const DAY = 864e5, N = 52;
+// N: weeks shown at a time (the chart, the overall PDF). The plan itself rolls
+// on: at least a year past today, and past the furthest race, up to MAX_WEEKS.
+const DAY = 864e5, N = 52, MAX_WEEKS = 520, HORIZON = 104;
 const DN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const DN_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const PH = {
@@ -121,7 +123,13 @@ const ALL_EASY_WEEKS = 4;
 /* ---------- date and number helpers ---------- */
 const pad = (n) => String(n).padStart(2, '0');
 const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-const parse = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
+/** A YYYY-MM-DD date, or null. Impossible dates (like 2026-13-40) are rejected, not rolled over. */
+const parse = (s) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
+  if (!m) return null;
+  const d = new Date(+m[1], m[2] - 1, +m[3]);
+  return d.getFullYear() === +m[1] && d.getMonth() === m[2] - 1 && d.getDate() === +m[3] ? d : null;
+};
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const monday = (d) => addDays(d, -((d.getDay() + 6) % 7));
 const r1 = (v) => Math.round(v * 2) / 2;
@@ -129,12 +137,33 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 const mod7 = (n) => ((n % 7) + 7) % 7;
 
 
+const P_isDate = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && !!parse(x);
+
+/* ---------- week data, stored by date ---------- */
+/**
+ * Each week's choices and logs (notes, ticks, distances, swaps, added
+ * workouts, missed weeks...) are stored under the date of its Monday, like
+ * "2026-12-07". So they stay with the real week they belong to, whatever the
+ * plan's start date and however far the plan reaches.
+ */
+const weekKey = (w) => iso(w.start);
+const NO_DATA = Object.freeze({});
+/** A week's stored data (read-only; may be an empty object). */
+function weekData(state, w) {
+  const all = state && state.weeks;
+  if (!all) return NO_DATA;
+  // Plans saved before dates were used stored weeks by number; normalize()
+  // converts them, and this fallback covers anything not yet converted.
+  return all[weekKey(w)] || all[w.i] || NO_DATA;
+}
+
 /* ---------- state ---------- */
 function defaults(today = new Date()) {
   return {
     settings: { start: iso(monday(today)), units: 'km', baseVol: 30, longRun: 10, days: 5, longDay: 6 },
-    races: [{ id: uid(), name: 'Spring marathon', date: iso(addDays(monday(today), 7 * 20 + 6)), dist: 'Marathon', priority: 'A' }],
+    races: [],
     weeks: {},
+    restarts: [],
   };
 }
 function normalize(s) {
@@ -155,8 +184,26 @@ function normalize(s) {
     id: String(r.id || uid()), name: String(r.name || ''), date: String(r.date || ''),
     dist: DIST[r.dist] ? r.dist : r.dist === 'Ultra' ? 'Marathon' : '10K', priority: ['A', 'B', 'C'].includes(r.priority) ? r.priority : 'B',
   })) : [];
-  const weeks = (s.weeks && typeof s.weeks === 'object') ? s.weeks : {};
-  return { settings: st, races, weeks };
+  const weeks = {};
+  if (s.weeks && typeof s.weeks === 'object' && !Array.isArray(s.weeks)) {
+    const start = monday(parse(st.start));
+    // Dates first, then weeks stored by number in earlier versions, moved to
+    // the date they meant. A date already there wins.
+    for (const [k, v] of Object.entries(s.weeks)) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v && typeof v === 'object') weeks[k] = v;
+    for (const [k, v] of Object.entries(s.weeks)) {
+      if (!/^\d+$/.test(k) || !v || typeof v !== 'object') continue;
+      const key = iso(addDays(start, Number(k) * 7));
+      if (!weeks[key]) weeks[key] = v;
+    }
+  }
+  // Fresh starts after a break or injury: from that week, the plan builds
+  // from the running entered then, instead of carrying on from before.
+  const restarts = (Array.isArray(s.restarts) ? s.restarts : [])
+    .filter((r) => r && P_isDate(r.from) && +r.baseVol > 0 && +r.longRun > 0)
+    .map((r) => ({ from: iso(monday(parse(r.from))), baseVol: +r.baseVol, longRun: Math.min(+r.longRun, 60) }))
+    .sort((a, b) => a.from.localeCompare(b.from))
+    .filter((r, i, a) => i === a.length - 1 || a[i + 1].from !== r.from); // one per week: the latest
+  return { settings: st, races, weeks, restarts };
 }
 
 /* ---------- plan generation ---------- */
@@ -164,8 +211,8 @@ function normalize(s) {
 const EDITABLE_PHASES = ['base', 'build', 'peak', 'taper', 'recovery'];
 
 /** A run's distance the runner typed in, or null. */
-function dayEdit(state, i, k) {
-  const v = state.weeks[i] && state.weeks[i].dist && state.weeks[i].dist[k];
+function dayEdit(wd, k) {
+  const v = wd.dist && wd.dist[k];
   const n = typeof v === 'string' && v.trim() === '' ? NaN : Number(v);
   return v != null && Number.isFinite(n) && n >= 0 && n <= 400 ? n : null;
 }
@@ -177,17 +224,25 @@ function dayEdit(state, i, k) {
  */
 function genPlan(state, { exercises, today = new Date() } = {}) {
   const st = state.settings, start = monday(parse(st.start));
-  const weeks = Array.from({ length: N }, (_, i) => ({ i, start: addDays(start, i * 7), phase: 'base', factor: null, races: [], cutback: false, vol: 0, auto: 0 }));
-  const ok = (w) => w >= 0 && w < N;
-  const races = state.races.map((r) => { const d = parse(r.date); return d ? Object.assign({}, r, { d, w: Math.floor((d - start) / DAY / 7) }) : null; })
-    .filter((r) => r && r.w >= 0 && r.w < N);
+  const weeksFromStart = (d) => Math.round((monday(d) - start) / DAY / 7);
+  const allRaces = state.races.map((r) => { const d = parse(r.date); return d ? Object.assign({}, r, { d, w: weeksFromStart(d) }) : null; })
+    .filter((r) => r && r.w >= 0 && r.w < MAX_WEEKS);
+  // How far the plan reaches: a year past today, and past the furthest race
+  // with room for its recovery, but never more than MAX_WEEKS.
+  const furthest = allRaces.reduce((m, r) => Math.max(m, r.w), -1);
+  // How far ahead: 2 years past today (so there's always a year to look ahead to
+  // beyond the current view), and past the furthest race with room for recovery.
+  const NW = Math.min(MAX_WEEKS, Math.max(N, weeksFromStart(today) + HORIZON, furthest + 9));
+  const weeks = Array.from({ length: NW }, (_, i) => ({ i, start: addDays(start, i * 7), phase: 'base', factor: null, races: [], cutback: false, vol: 0, auto: 0 }));
+  const ok = (w) => w >= 0 && w < NW;
+  const races = allRaces.filter((r) => r.w < NW);
   const rank = { C: 0, B: 1, A: 2 };
   races.sort((a, b) => a.w - b.w || rank[b.priority] - rank[a.priority]);
 
   // Who each week belongs to. An A race's taper, race week, recovery and
   // first week back are its own: the next race's build can't take them.
   // B and C race weeks sit inside a build and don't stop it.
-  const owner = Array(N).fill(null); // null | 'A' | 'B' | 'C'
+  const owner = Array(NW).fill(null); // null | 'A' | 'B' | 'C'
   const own = (w, who) => { if (ok(w)) owner[w] = who; };
   const free = (w) => ok(w) && owner[w] === null;
 
@@ -260,15 +315,22 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
     if (w.phase === 'race') { w.strengthSlug = 'strength-core'; continue; }
     if (w.phase !== 'taper') continue;
     let j = w.i + 1;
-    while (j < N && !weeks[j].races.length) j++;
-    const r = j < N ? weeks[j].races[0] : null;
+    while (j < NW && !weeks[j].races.length) j++;
+    const r = j < NW ? weeks[j].races[0] : null;
     const firstTaperWeek = w.i === 0 || weeks[w.i - 1].phase !== 'taper';
     w.strengthSlug = r && r.priority === 'A' && r.dist === 'Marathon' && firstTaperWeek ? 'strength-light' : 'strength-core';
   }
 
+  // Finished weeks keep the plan they had: a snapshot taken when the week ended.
+  for (const w of weeks) {
+    const fz = weekData(state, w).frozen;
+    if (isFrozen(fz)) { w.frozen = fz; w.phase = fz.phase; }
+  }
+
   // Phases the runner chose for particular weeks. Race weeks always stay race weeks.
   for (const w of weeks) {
-    const choice = state.weeks[w.i] && state.weeks[w.i].phase;
+    if (w.frozen) continue;
+    const choice = weekData(state, w).phase;
     if (w.phase !== 'race' && EDITABLE_PHASES.includes(choice)) {
       w.autoPhase = w.phase;
       if (choice !== w.phase) { w.phase = choice; w.factor = null; }
@@ -329,20 +391,21 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
     if (!isTraining(w) || anchored.has(w.i)) { streak = 0; continue; }
     streak++;
     w.autoEasier = streak % cycle === 0;
-    if (state.weeks[w.i] && state.weeks[w.i].easier === true) streak = 0; // a chosen easier week restarts the count
+    if (weekData(state, w).easier === true) streak = 0; // a chosen easier week restarts the count
   }
   for (const w of weeks) {
     if (!isTraining(w)) continue;
-    const choice = state.weeks[w.i] && state.weeks[w.i].easier;
+    const choice = weekData(state, w).easier;
     if (choice === true || choice === false) w.easierEdited = true;
     w.cutback = choice === true || choice === false ? choice : !!w.autoEasier;
+    if (w.frozen) w.cutback = !!w.frozen.cutback;
   }
 
   // 2. (Targets are set out above.)
   /** Full (not easier) training weeks after week i, up to and including week `last`. */
   const fullWeeksAfter = (i, last) => {
     let n = 0;
-    for (let j = i + 1; j <= last && j < N; j++) if (isTraining(weeks[j]) && !weeks[j].cutback) n++;
+    for (let j = i + 1; j <= last && j < NW; j++) if (isTraining(weeks[j]) && !weeks[j].cutback) n++;
     return n;
   };
 
@@ -360,8 +423,23 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
   // Missed running: the last full week you completed, and any short weeks since.
   const todayMonday = monday(today);
   let lastGood = { vol: base, longRun: lr }, shortRun = 0, pending = null;
+  // The level being held when there's no race ahead: your starting volume,
+  // or where you settled after a race or a fresh start. After missed weeks
+  // lower things, the plan rebuilds toward it rather than staying low.
+  let holdLevel = base, holdLR = lr;
+  const restartAt = new Map((state.restarts || []).map((r) => [r.from, r]));
   for (const w of weeks) {
     let v;
+    // A fresh start entered for this week: build from that running from here on.
+    const rs = restartAt.get(weekKey(w));
+    if (rs) {
+      level = lastVol = raceLevel = rs.baseVol;
+      lr = lastLR = rs.longRun;
+      lastGood = { vol: rs.baseVol, longRun: rs.longRun };
+      holdLevel = rs.baseVol; holdLR = rs.longRun;
+      shortRun = 0; pending = null;
+      w.restart = rs;
+    }
     if (isTraining(w)) {
       const g = goalFor(w.i);
       const t = g && targetFor(g);
@@ -371,7 +449,7 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
         const factor = pending.weeks >= 2 ? REDUCE_AFTER_MISSED : 1;
         const holdVol = lastGood.vol * factor;
         const info = { fromWeek: pending.week, logged: pending.logged, planned: pending.planned, missedWeeks: pending.weeks, reduced: factor < 1, missed: pending.missed };
-        if (state.weeks[w.i] && state.weeks[w.i].keepPlan) {
+        if (weekData(state, w).keepPlan) {
           w.holdSkipped = info; // the runner chose to keep the plan this time
         } else if (holdVol < level) {
           info.wouldBe = Math.round(w.cutback ? level * CUTBACK : level);
@@ -391,6 +469,7 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
         // Long run: about 1 km more each full week toward the race's peak
         // long run, but never too big a share of the week.
         if (t && lr < t.longRun) lr = Math.min(t.longRun, lr + step);
+        else if (!t && lr < holdLR) lr = Math.min(holdLR, lr + step); // back to where it was
         lr = Math.min(lr, round1(v * shareCap(t)));
         w.longRun = round1(lr); lastLR = w.longRun;
         // Growth to next week: the smallest steady rate that reaches the
@@ -406,6 +485,12 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
             w.rise = rate;
             maxRise[g.id] = Math.max(maxRise[g.id] || 0, rate);
           }
+        } else if (!t && level < holdLevel) {
+          // No race ahead, but below the level being held (after missed weeks):
+          // rebuild toward it gently, at most 10% a week, then hold there.
+          const rate = Math.min(GENTLE_STEP, maxWeeklyIncrease(level * toKm));
+          level = Math.min(holdLevel, level * (1 + rate));
+          w.rise = rate;
         }
       }
     } else if (w.phase === 'race') {
@@ -418,6 +503,7 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
       if (w.recLast) {
         level = Math.max(base, Math.min(level, raceLevel * RETURN_LEVEL[w.recOf.priority]));
         lr = Math.min(lr, round1(level * shareCap(null)));
+        holdLevel = level; holdLR = lr; // after a race, this is the level to hold
       }
     } else if (w.phase === 'recovery') {
       v = level * (w.factor || 0.6);
@@ -429,15 +515,24 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
       w.lrShare = 1;
     }
     w.auto = Math.round(v);
-    const o = state.weeks[w.i] && state.weeks[w.i].override;
+    const o = weekData(state, w).override;
     w.vol = (o != null && o !== '') ? +o : w.auto;
     w.total = w.vol;
     if (w.longRun != null) w.longRun = Math.min(w.longRun, round1(w.vol * (w.lrShare || shareCap(null))));
 
+    // A finished week shows what was planned for it then. The weeks after it
+    // carry on from that, growing at the rate worked out for this week.
+    if (w.frozen) {
+      const fz = w.frozen;
+      if (isTraining(w) && !w.cutback && v > 0) { level = fz.vol * (level / v); lastVol = fz.vol; }
+      if (fz.longRun != null && isTraining(w) && !w.cutback) { lr = fz.longRun; lastLR = fz.longRun; }
+      w.auto = fz.vol; w.vol = fz.vol; w.total = fz.total; w.longRun = fz.longRun;
+    }
+
     // Was this week short? A logged number is only judged once the week is
     // over, so ticking off Monday's run doesn't count as a short week. A week
     // marked missed counts straight away, even ahead of time: you know it's lost.
-    const wd = state.weeks[w.i] || {};
+    const wd = weekData(state, w);
     const finished = addDays(w.start, 7) <= todayMonday;
     const n = wd.missed === true ? 0 : wd.actual === '' || wd.actual == null ? null : Number(wd.actual);
     if (isTraining(w)) {
@@ -475,7 +570,8 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
   // Weeks where the runner changed a run's distance add up differently.
   if (exercises) {
     for (const w of weeks) {
-      const wd = state.weeks[w.i] || {};
+      if (w.frozen) continue; // its total was saved with it
+      const wd = weekData(state, w);
       if ((wd.dist && Object.keys(wd.dist).length) || (wd.extras && Object.keys(wd.extras).length)) {
         const sum = sessions(w, { state, plan: weeks, exercises }).reduce((t, x) => t + dayDistance(x), 0);
         w.total = Math.round(sum * 10) / 10;
@@ -483,6 +579,57 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
     }
   }
   return weeks;
+}
+
+/**
+ * Where the 52-week view starts by default: 8 weeks before today, so recent
+ * weeks and the year ahead are both on screen, within the plan's range.
+ */
+function defaultWindowStart(plan, today = new Date()) {
+  if (!plan.length) return 0;
+  const idx = Math.round((monday(today) - plan[0].start) / DAY / 7);
+  return Math.max(0, Math.min(idx - 8, plan.length - N));
+}
+
+/**
+ * What the plan is currently building from: the latest fresh start on or
+ * before `today`, or the running entered when the plan began.
+ */
+function currentStart(state, today = new Date()) {
+  const key = iso(monday(today));
+  const past = (state.restarts || []).filter((r) => r.from <= key);
+  const r = past[past.length - 1];
+  return r ? { from: r.from, baseVol: r.baseVol, longRun: r.longRun, restart: true }
+    : { from: state.settings.start, baseVol: state.settings.baseVol, longRun: state.settings.longRun, restart: false };
+}
+
+/* ---------- finished weeks ---------- */
+/** Is this a usable snapshot of a finished week? */
+function isFrozen(fz) {
+  return !!fz && typeof fz === 'object' && PH[fz.phase] && Number.isFinite(fz.vol) && Number.isFinite(fz.total)
+    && Array.isArray(fz.days) && fz.days.length === 7 && fz.days.every((d) => d && typeof d.slug === 'string' && Number.isFinite(d.dist));
+}
+
+/**
+ * A snapshot of a week's plan as it stands, to keep once the week is over:
+ * its phase, distance and long run, and each day's workouts and distances.
+ */
+function freezeWeek(w, { state, plan, exercises }) {
+  const days = sessions(w, { state, plan, exercises }).map((d) => {
+    const x = { slug: d.slug, dist: d.dist };
+    if (d.note) x.note = d.note;
+    if (d.swapped) { x.swapped = true; x.planned = d.planned; }
+    if (d.edited) x.edited = true;
+    if (d.extras && d.extras.length) x.extras = d.extras.map((e) => ({ slug: e.slug, dist: e.dist, isRun: !!e.isRun, ...(e.auto ? { auto: true } : {}) }));
+    return x;
+  });
+  return { phase: w.phase, vol: w.vol, total: w.total, cutback: !!w.cutback, longRun: w.longRun == null ? null : w.longRun, days };
+}
+
+/** Weeks that have finished (before this week) and haven't been saved as they were yet. */
+function weeksToFreeze(plan, state, today = new Date()) {
+  const thisMonday = monday(today);
+  return plan.filter((w) => addDays(w.start, 7) <= thisMonday && !isFrozen(weekData(state, w).frozen));
 }
 
 /** A day's total distance: its main session plus any extra runs. */
@@ -524,6 +671,8 @@ function nextGoal(plan, i) {
 
 /* ---------- daily sessions ---------- */
 function sessions(wk, { state, plan, exercises = {} }) {
+  // A finished week: the days exactly as they were planned.
+  if (wk.frozen) return wk.frozen.days.map((d) => ({ ...d, editable: false, extras: (d.extras || []).map((e) => ({ ...e })) }));
   const EX = exercises;
   const st = state.settings, L = st.longDay, ui = st.units === 'mi' ? 1 : 0;
   const run = new Set(PATTERNS[st.days].map((o) => mod7(L + o)));
@@ -570,7 +719,7 @@ function sessions(wk, { state, plan, exercises = {} }) {
   }
 
   // Swaps the runner chose from the library replace the planned workout.
-  const swaps = (state.weeks[wk.i] && state.weeks[wk.i].swaps) || {};
+  const swaps = weekData(state, wk).swaps || {};
   days.forEach((x, k) => {
     const s = swaps[k];
     if (s && EX[s] && x.slug !== 'race-day') {
@@ -588,13 +737,13 @@ function sessions(wk, { state, plan, exercises = {} }) {
   // Rest, cross-training, strength and race days can't be edited.
   days.forEach((x, k) => {
     x.editable = x.slug !== 'race-day' && x.w > 0;
-    const v = dayEdit(state, wk.i, k);
+    const v = dayEdit(weekData(state, wk), k);
     if (x.editable && v != null) { x.suggested = x.dist; x.dist = r1(v); x.edited = true; }
   });
 
   // Extra workouts the runner added to a day (a day can have several).
   // Extra runs have their own distance; other workouts have none.
-  const added = (state.weeks[wk.i] && state.weeks[wk.i].extras) || {};
+  const added = weekData(state, wk).extras || {};
   days.forEach((x, k) => {
     x.extras = (Array.isArray(added[k]) ? added[k] : [])
       .map((e, j) => ({ e, j }))
@@ -622,7 +771,7 @@ const isStrength = (slug) => /^strength/.test(slug);
 
 /** Which day gets the week's strength session, or null for none. */
 function strengthDay(wk, days, state) {
-  const choice = state.weeks[wk.i] && state.weeks[wk.i].strength;
+  const choice = weekData(state, wk).strength;
   if (choice === 'none') return null;
   if (!STRENGTH_PHASES.includes(wk.phase)) return null;
   // Already doing strength this week (as a day's session or an added one)? Then it's covered.
@@ -677,8 +826,9 @@ function catOf(slug) {
 
 
 return {
-  DAY, N, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
+  DAY, N, MAX_WEEKS, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
   iso, parse, addDays, monday, r1, uid, mod7,
+  weekKey, weekData, defaultWindowStart, freezeWeek, weeksToFreeze, isFrozen, HORIZON, currentStart,
   defaults, normalize, genPlan, nextGoal, sessions, describeWeek, dayDistance, strengthDay, STRENGTH_PHASES, TRAINING_PHASES, CUTBACK,
   TARGETS, THREE_DAY_FACTOR, GENTLE_STEP, SHORT_WEEK, REDUCE_AFTER_MISSED, maxWeeklyIncrease, LONG_SHARE, BUILD_EX, ALL_EASY_WEEKS, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
 };

@@ -39,22 +39,44 @@ function sessions(wk) { return P.sessions(wk, { state, plan: PLAN, exercises: EX
 /* ---------- plan rendering ---------- */
 const U = () => state.settings.units;
 function niceStep(m) { const raw = m / 4, p = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / p; return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p; }
-function actual(i) { const w = state.weeks[i]; return w && w.actual != null && w.actual !== '' ? +w.actual : null; }
+function actual(i) { const w = PLAN[i] && P.weekData(state, PLAN[i]); return w && w.actual != null && w.actual !== '' ? +w.actual : null; }
 function todayIdx() { return Math.floor((monday(new Date()) - monday(parse(state.settings.start))) / DAY / 7); }
-function wkData(i) { if (!state.weeks[i]) state.weeks[i] = {}; return state.weeks[i]; }
+/** A week's stored data, created if needed, under the date of its Monday. */
+function wkData(i) {
+  const key = P.weekKey(PLAN[i]);
+  if (!state.weeks[key]) state.weeks[key] = {};
+  return state.weeks[key];
+}
+
+/** The 52 weeks on screen: [winStart, winStart + N). */
+let winStart = null;
+const windowWeeks = () => PLAN.slice(winStart, winStart + N);
+function clampWindow() {
+  if (winStart == null) winStart = P.defaultWindowStart(PLAN);
+  winStart = Math.max(0, Math.min(winStart, PLAN.length - N));
+}
+/** Move the window so the selected week is on screen. */
+function showSelected() {
+  clampWindow();
+  if (selected < winStart) winStart = selected;
+  else if (selected >= winStart + N) winStart = selected - N + 1;
+  clampWindow();
+}
 
 function renderChart() {
   const X0 = 34, BW = 20, base = 200, top = 34;
-  const maxV = Math.max(10, ...PLAN.map((w) => Math.max(w.total, actual(w.i) || 0))) * 1.1;
+  const win = windowWeeks();
+  const maxV = Math.max(10, ...win.map((w) => Math.max(w.total, actual(w.i) || 0))) * 1.1;
   const y = (v) => base - v / maxV * (base - top);
+  const xOf = (w) => X0 + (w.i - winStart) * BW;
   let s = '';
   const step = niceStep(maxV);
   for (let v = step; v < maxV; v += step) s += `<line class="grid" x1="${X0 - 4}" x2="1074" y1="${y(v)}" y2="${y(v)}"/><text class="gl" x="0" y="${y(v) + 3}">${v}</text>`;
   s += `<line class="grid" x1="${X0 - 4}" x2="1074" y1="${base}" y2="${base}"/>`;
   s += `<text class="gl" x="0" y="${top - 14}">${U()}/week</text>`;
   let lastM = -1, lastX = -99;
-  PLAN.forEach((w) => {
-    const x = X0 + w.i * BW + 3, h = Math.max(1, base - y(w.total));
+  win.forEach((w, j) => {
+    const x = xOf(w) + 3, h = Math.max(1, base - y(w.total));
     s += `<rect x="${x}" y="${base - h}" width="14" height="${h}" rx="2" fill="var(--${w.phase})" opacity="${w.cutback ? 0.55 : 1}"/>`;
     const a = actual(w.i);
     if (a != null && a > 0) { const ah = base - y(a); s += `<rect x="${x + 5}" y="${base - ah}" width="4" height="${ah}" rx="1" fill="var(--ink)"/>`; }
@@ -63,24 +85,44 @@ function renderChart() {
       s += `<circle cx="${x + 7}" cy="${cy}" r="4" fill="var(--race)"/>`;
       if (r.priority !== 'C') { const nm = r.name || r.dist; s += `<text class="rl" x="${x + 7}" y="${cy - 8}" text-anchor="middle">${esc(nm.length > 16 ? nm.slice(0, 15) + '…' : nm)}</text>`; }
     }
+    // Month labels; January (and the first label) also show the year.
     const m = w.start.getMonth();
-    if (m !== lastM) { if (x - lastX > 36) { s += `<text class="ml" x="${x}" y="${base + 18}">${esc(fmt(w.start, { month: 'short' }))}</text>`; lastX = x; } lastM = m; }
+    if (m !== lastM) {
+      if (x - lastX > 36) {
+        const withYear = m === 0 || j === 0;
+        s += `<text class="ml${withYear ? ' yr' : ''}" x="${x}" y="${base + 18}">${esc(fmt(w.start, withYear ? { month: 'short', year: 'numeric' } : { month: 'short' }))}</text>`;
+        lastX = x + (withYear ? 30 : 0);
+      }
+      lastM = m;
+    }
     if (w.i === selected) s += `<rect class="sel" x="${x - 2.5}" y="${base - h - 2.5}" width="19" height="${h + 5}" rx="3"/>`;
   });
   const t = todayIdx();
-  if (t >= 0 && t < N) { const tx = X0 + t * BW + 10; s += `<line class="today" x1="${tx}" x2="${tx}" y1="${top - 6}" y2="${base + 24}"/><text class="tl" x="${tx + 4}" y="${base + 36}">Today</text>`; }
-  PLAN.forEach((w) => {
-    const lbl = `Week ${w.i + 1}, ${fmt(w.start)}: ${PH[w.phase].name}, ${w.total} ${U()}${w.races.length ? ', race: ' + (w.races[0].name || w.races[0].dist) : ''}`;
-    s += `<rect class="hit" data-w="${w.i}" x="${X0 + w.i * BW}" y="0" width="${BW}" height="250" tabindex="0" role="button" aria-label="${esc(lbl)}" aria-pressed="${w.i === selected}"><title>${esc(lbl)}</title></rect>`;
+  if (t >= winStart && t < winStart + N) { const tx = X0 + (t - winStart) * BW + 10; s += `<line class="today" x1="${tx}" x2="${tx}" y1="${top - 6}" y2="${base + 24}"/><text class="tl" x="${tx + 4}" y="${base + 36}">Today</text>`; }
+  win.forEach((w) => {
+    const lbl = `Week of ${fmt(w.start, { day: 'numeric', month: 'short', year: 'numeric' })}: ${PH[w.phase].name}, ${w.total} ${U()}${w.races.length ? ', race: ' + (w.races[0].name || w.races[0].dist) : ''}`;
+    s += `<rect class="hit" data-w="${w.i}" x="${xOf(w)}" y="0" width="${BW}" height="250" tabindex="0" role="button" aria-label="${esc(lbl)}" aria-pressed="${w.i === selected}"><title>${esc(lbl)}</title></rect>`;
   });
   $('#chart').innerHTML = s;
+  renderChartNav();
   keepSelectedInView();
 }
+
+/** Earlier / Today / Later, and the dates on screen. */
+function renderChartNav() {
+  const win = windowWeeks(), first = win[0], last = win[win.length - 1];
+  $('#navRange').textContent = `${fmt(first.start, { month: 'short', year: 'numeric' })} to ${fmt(addDays(last.start, 6), { month: 'short', year: 'numeric' })}`;
+  $('#navEarlier').disabled = winStart <= 0;
+  $('#navLater').disabled = winStart >= PLAN.length - N;
+  const t = todayIdx();
+  $('#navToday').disabled = winStart === P.defaultWindowStart(PLAN) && selected === Math.max(0, t);
+}
+
 function keepSelectedInView() {
   const strip = $('.strip'), svg = $('#chart');
   if (!strip || strip.scrollWidth <= strip.clientWidth + 1) return;
   const scale = svg.getBoundingClientRect().width / 1074;
-  const x = svg.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft + (34 + selected * 20 + 10) * scale;
+  const x = svg.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft + (34 + (selected - winStart) * 20 + 10) * scale;
   if (x < strip.scrollLeft + 40 || x > strip.scrollLeft + strip.clientWidth - 40) {
     strip.scrollLeft = Math.max(0, x - strip.clientWidth / 2);
   }
@@ -92,19 +134,35 @@ function renderLegend() {
 }
 
 function renderSummary() {
-  const total = Math.round(PLAN.reduce((s, w) => s + w.total, 0));
-  const done = PLAN.reduce((s, w) => s + (actual(w.i) || 0), 0);
-  const pk = PLAN.reduce((a, w) => (w.total > a.total ? w : a), PLAN[0]);
+  const win = windowWeeks();
+  const total = Math.round(win.reduce((s, w) => s + w.total, 0));
+  const done = win.reduce((s, w) => s + (actual(w.i) || 0), 0);
+  const pk = win.reduce((a, w) => (w.total > a.total ? w : a), win[0]);
   const t = Math.max(0, todayIdx());
   const today0 = new Date(new Date().toDateString());
   const nx = PLAN.slice(t).flatMap((w) => w.races).find((r) => r.d >= today0);
-  const n = state.races.length;
-  let txt = `52 weeks from ${esc(fmt(PLAN[0].start, { day: 'numeric', month: 'long', year: 'numeric' }))}, ${n} race${n === 1 ? '' : 's'}, <strong>${total.toLocaleString()} ${U()}</strong> planned`;
-  if (done > 0) txt += ` and ${Math.round(done).toLocaleString()} ${U()} logged so far`;
-  txt += `. Biggest week: ${pk.total} ${U()} in week ${pk.i + 1}.`;
+  const inWin = win.reduce((n, w) => n + w.races.length, 0);
+  const range = `${fmt(win[0].start, { day: 'numeric', month: 'long', year: 'numeric' })} to ${fmt(addDays(win[win.length - 1].start, 6), { day: 'numeric', month: 'long', year: 'numeric' })}`;
+  let txt = `${esc(range)}: ${inWin} race${inWin === 1 ? '' : 's'}, <strong>${total.toLocaleString()} ${U()}</strong> planned`;
+  if (done > 0) txt += ` and ${Math.round(done).toLocaleString()} ${U()} logged`;
+  txt += `. Biggest week: ${pk.total} ${U()}, week of ${esc(fmt(pk.start))}.`;
   if (nx) { const wks = Math.round((nx.d - new Date()) / DAY / 7); txt += ` Next up: <strong>${esc(nx.name || nx.dist)}</strong> ${wks <= 0 ? 'this week' : 'in ' + wks + ' week' + (wks === 1 ? '' : 's')}.`; }
-  else if (!n) txt += ' Add a goal race to shape the year around it.';
+  else if (!state.races.length) txt += ' Add a goal race to shape the year around it.';
   $('#summary').innerHTML = txt;
+  renderYears();
+}
+
+/** Planned and logged distance for each calendar year the plan covers. */
+function renderYears() {
+  const years = new Map();
+  for (const w of PLAN) {
+    const y = w.start.getFullYear();
+    const e = years.get(y) || { planned: 0, logged: 0 };
+    e.planned += w.total; e.logged += actual(w.i) || 0;
+    years.set(y, e);
+  }
+  const now = new Date().getFullYear();
+  $('#years').innerHTML = [...years].map(([y, e]) => `<span class="${y === now ? 'now' : ''}"><strong>${y}</strong> ${Math.round(e.planned).toLocaleString()} ${U()} planned${e.logged ? `, ${Math.round(e.logged).toLocaleString()} ${U()} logged` : ''}</span>`).join('');
 }
 
 function ovNote(w, d) {
@@ -144,6 +202,10 @@ function missedNote(w) {
 
 /** The phase control: a menu for normal weeks, a fixed label for race weeks. */
 function phasePicker(w) {
+  if (w.frozen) {
+    return `<div class="phaserow"><span class="phasetag" style="background:var(--${w.phase})">${esc(PH[w.phase].name)}${w.cutback && w.phase !== 'race' ? ', easier' : ''}</span>
+      <span class="small muted">Finished. Its plan is kept as it was; you can still log what you ran and add notes.</span></div>`;
+  }
   const canEase = P.TRAINING_PHASES.includes(w.phase); // base, build and peak weeks
   const easier = canEase ? `<label class="check easier" title="An easier week keeps about 85% of the current level"><input type="checkbox" id="easierChk" ${w.cutback ? 'checked' : ''}> Easier week</label>${w.easierEdited ? ` <button class="link" id="resetEasier">${w.autoEasier ? 'Use planned easier week' : 'Use planned week'}</button>` : ''}` : '';
   if (w.phase === 'race') {
@@ -161,9 +223,16 @@ function phasePicker(w) {
   </div>`;
 }
 
+/** A week as dates, like "9–15 Aug 2027" or "29 Mar – 4 Apr 2027". */
+function weekRange(w) {
+  try { return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).formatRange(w.start, addDays(w.start, 6)); }
+  catch (e) { return `${fmt(w.start)} to ${fmt(addDays(w.start, 6), { day: 'numeric', month: 'short', year: 'numeric' })}`; }
+}
+
 /** Line under the days explaining how your changes affect the week's total. */
 function totalNote(w) {
-  const d = state.weeks[w.i] || {};
+  if (w.frozen) return `This week’s plan came to <strong>${w.total} ${U()}</strong>.`;
+  const d = P.weekData(state, w);
   const edited = Object.keys(d.dist || {}).length;
   const addedRuns = sessions(w).reduce((t, x) => t + x.extras.filter((e) => e.isRun && e.dist > 0).length, 0);
   if (!edited && !addedRuns) return 'Tip: click or tap a distance to change it, or use + Add workout to add another workout to a day.';
@@ -176,25 +245,25 @@ function totalNote(w) {
 }
 
 function renderWeek() {
-  const w = PLAN[selected], d = state.weeks[w.i] || {}, end = addDays(w.start, 6);
+  const w = PLAN[selected], d = P.weekData(state, w), end = addDays(w.start, 6);
   const o = d.override != null && d.override !== '';
   const racesTxt = w.races.map((r) => `${esc(r.name || r.dist)} (${esc(r.dist)}, ${r.priority} race) on ${esc(fmt(r.d, { weekday: 'long', day: 'numeric', month: 'short' }))}`).join('; ');
   $('#week').innerHTML = `
     <div class="wkhead">
       <div>
-        <h2>Week ${w.i + 1}: ${esc(fmt(w.start))} to ${esc(fmt(end))}</h2>
+        <h2>${esc(weekRange(w))}</h2>
         ${phasePicker(w)}
       </div>
       <div class="nav">
         <button id="exportWeek">Export week PDF</button>
         <button class="icon" data-nav="-1" aria-label="Previous week" ${w.i === 0 ? 'disabled' : ''}>‹</button>
-        <button class="icon" data-nav="1" aria-label="Next week" ${w.i === N - 1 ? 'disabled' : ''}>›</button>
+        <button class="icon" data-nav="1" aria-label="Next week" ${w.i === PLAN.length - 1 ? 'disabled' : ''}>›</button>
       </div>
     </div>
     <p class="wkdesc">${racesTxt ? racesTxt + '. ' : ''}${esc(P.describeWeek(w))}${w.cutback ? ' Volume drops this week so the hard weeks around it pay off.' : ''}</p>
     ${missedNote(w)}
     <div class="volrow">
-      <label class="f">Planned (${U()})<input class="w-num" type="number" min="0" max="400" step="1" id="ov" value="${o ? esc(d.override) : ''}" placeholder="${w.auto}"></label>
+      <label class="f">Planned (${U()})<input class="w-num" type="number" min="0" max="400" step="1" id="ov" value="${o && !w.frozen ? esc(d.override) : ''}" placeholder="${w.frozen ? w.vol : w.auto}" ${w.frozen ? 'disabled' : ''}></label>
       <label class="f">Actually ran (${U()})<input class="w-num" type="number" min="0" max="400" step="0.5" id="act" value="${d.actual != null ? esc(d.actual) : ''}" placeholder="—"></label>
       <span class="small muted" id="ovnote">${ovNote(w, d)}</span>
       ${d.missed ? '<span class="small muted">Marked as missed. <button type="button" class="link" id="unmissBtn">Undo</button></span>' : '<button type="button" class="link" id="missedBtn">I missed this week</button>'}
@@ -207,7 +276,7 @@ function renderWeek() {
 }
 
 function renderDays() {
-  const w = PLAN[selected], d = state.weeks[w.i] || {}, ticks = d.ticks || [];
+  const w = PLAN[selected], d = P.weekData(state, w), ticks = d.ticks || [];
   const ss = sessions(w);
   const distInput = (attrs, value, label, edited, title) =>
     `<input class="dayd${edited ? ' edited' : ''}" type="number" inputmode="decimal" min="0" max="400" step="0.5" ${attrs} value="${value || ''}" placeholder="0" aria-label="${esc(label)}" title="${esc(title)}"> <span class="small muted">${U()}</span>`;
@@ -227,13 +296,15 @@ function renderDays() {
     // Extra workouts on the same day: the weekly strength session and any you added.
     const extras = x.extras.map((e) => `<div class="item extra">
       <span class="ds ${EX[e.slug] && ['workout', 'long'].includes(EX[e.slug].category) ? 'q' : ''}"><button class="exlink" data-extra="${esc(e.slug)}">${esc(exName(e.slug))}</button></span>
-      <span class="dist">${e.isRun ? distInput(`data-xdist="${k}:${e.index}"`, e.dist, `Distance for ${exName(e.slug)} on ${DN_LONG[k]} (${U()})`, false, 'Distance for this run') : ''}<button class="rmx" data-rmextra="${k}:${e.auto ? 'auto' : e.index}" aria-label="Remove ${esc(exName(e.slug))} from ${DN_LONG[k]}" title="Remove">×</button></span>
+      <span class="dist">${w.frozen
+        ? (e.isRun && e.dist ? e.dist + ' <span class="small muted">' + U() + '</span>' : '') + '<span class="rmx-spacer" aria-hidden="true"></span>'
+        : (e.isRun ? distInput(`data-xdist="${k}:${e.index}"`, e.dist, `Distance for ${exName(e.slug)} on ${DN_LONG[k]} (${U()})`, false, 'Distance for this run') : '') + `<button class="rmx" data-rmextra="${k}:${e.auto ? 'auto' : e.index}" aria-label="Remove ${esc(exName(e.slug))} from ${DN_LONG[k]}" title="Remove">×</button>`}</span>
     </div>`).join('');
     return `<li>
       ${isRest ? '<span></span>' : `<input type="checkbox" data-tick="${k}" ${ticks[k] ? 'checked' : ''} aria-label="Mark ${DN_LONG[k]} done">`}
       <span><span class="dn">${DN[k]}</span><br><span class="dd">${esc(fmt(addDays(w.start, k)))}</span></span>
       <div class="items">${main}${extras}
-        <button class="addw" data-add="${k}">+ Add workout</button>
+        ${w.frozen ? '' : `<button class="addw" data-add="${k}">+ Add workout</button>`}
       </div>
     </li>`;
   }).join('');
@@ -265,7 +336,7 @@ function renderRaces() {
   const box = $('#races');
   if (!state.races.length) { box.innerHTML = '<div class="empty">No races yet. Add your goal race and the year arranges itself around it.</div>'; return; }
   const sorted = state.races.slice().sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
-  const start = monday(parse(state.settings.start)), endD = addDays(start, N * 7);
+  const start = monday(parse(state.settings.start)), endD = addDays(start, P.MAX_WEEKS * 7);
   box.innerHTML = sorted.map((r) => {
     const d = parse(r.date), out = d && (d < start || d >= endD);
     return `<div class="race ${r.priority}" data-id="${esc(r.id)}">
@@ -276,10 +347,19 @@ function renderRaces() {
         <label class="f">Priority<select data-k="priority">${['A', 'B', 'C'].map((k) => `<option ${k === r.priority ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       </div>
       <p class="racenote" data-note="${esc(r.id)}"></p>
-      <div class="rfoot"><span>${out ? 'Outside this plan’s 52 weeks' : d ? 'Week ' + (Math.floor((d - start) / DAY / 7) + 1) : 'Pick a date'}</span><button class="link" data-del="${esc(r.id)}">Remove</button></div>
+      <div class="rfoot"><span>${out ? (d < start ? 'Before the plan starts' : 'More than 10 years away') : d ? whenFromNow(d) : 'Pick a date'}</span><button class="link" data-del="${esc(r.id)}">Remove</button></div>
     </div>`;
   }).join('');
   updateRaceNotes();
+}
+
+/** "In 17 weeks", "This week", "3 weeks ago". */
+function whenFromNow(d) {
+  const wks = Math.round((monday(d) - monday(new Date())) / DAY / 7);
+  if (wks === 0) return 'This week';
+  if (wks === 1) return 'Next week';
+  if (wks === -1) return 'Last week';
+  return wks > 0 ? `In ${wks} weeks` : `${-wks} weeks ago`;
 }
 
 /** Under each A race: the targets its distance needs, and whether the plan can safely reach them. */
@@ -322,7 +402,7 @@ function updateRaceNotes() {
 
 /** Warnings about the setup itself. */
 function updateSetupWarn() {
-  const st = state.settings, km = st.baseVol * (st.units === 'mi' ? 1.609 : 1);
+  const st = P.currentStart(state), km = st.baseVol * (state.settings.units === 'mi' ? 1.609 : 1);
   const el = $('#setupWarn');
   el.className = 'help';
   if (km < 8) { el.className = 'help warn'; el.textContent = 'Under about 8 km a week, focus on running form and consistency first: short, easy runs, building slowly, before training for a race.'; }
@@ -336,19 +416,85 @@ function renderSettings() {
     if (el.type === 'checkbox') el.checked = !!st[el.dataset.s]; else el.value = st[el.dataset.s];
   });
   document.querySelectorAll('.u').forEach((el) => { el.textContent = st.units; });
+  // What the plan is building from: the running entered at the start, or
+  // at the latest fresh start.
+  const cs = P.currentStart(state), u = st.units;
+  const since = fmt(parse(cs.from), { day: 'numeric', month: 'long', year: 'numeric' });
+  $('#buildingFrom').innerHTML = cs.restart
+    ? `Building from <strong>${cs.baseVol} ${u}</strong> a week with a <strong>${cs.longRun} ${u}</strong> long run, since your fresh start on ${esc(since)}.`
+    : `Building from <strong>${cs.baseVol} ${u}</strong> a week with a <strong>${cs.longRun} ${u}</strong> long run, since you started on ${esc(since)}. Your plan and what you log show where you are now.`;
+}
+
+/* ---------- getting started, and fresh starts ---------- */
+function startFields(u, baseVol, longRun) {
+  return `
+    <label class="f">How much you run a week now${u ? ` (${u})` : ''}<input name="baseVol" type="number" inputmode="decimal" min="1" max="300" step="1" value="${baseVol}" required></label>
+    <label class="f">Your longest run lately${u ? ` (${u})` : ''}<input name="longRun" type="number" inputmode="decimal" min="1" max="60" step="0.5" value="${longRun}" required></label>
+    <p class="hint">Use what you’ve run in the last few weeks without pain or injury, not what you’d like to run.</p>`;
+}
+
+/** For new users: the few things the plan needs to know, asked once. */
+function openGettingStarted() {
+  const st = state.settings;
+  openModal(`
+    <form id="startForm" novalidate>
+      <div class="mhead"><h2 id="modalTitle">Let’s build your plan</h2></div>
+      <p class="exdesc">A few questions about your running now. You can change your units, run days and long run day any time under <strong>Your running</strong>. Your weekly running and longest run are only needed to start: after that, your plan builds from here (or, after a break, use <strong>Starting again after a break or injury?</strong> in the same place).</p>
+      <div class="formgrid">
+        <label class="f">Units<select name="units"><option value="km">Kilometres</option><option value="mi">Miles</option></select></label>
+        ${startFields('', 20, 8)}
+        <label class="f">Run days per week<select name="days">${[3, 4, 5, 6, 7].map((n) => `<option ${n === 4 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="f">Long run day<select name="longDay">${DN_LONG.map((d, k) => `<option value="${k}" ${k === st.longDay ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
+      </div>
+      <p class="error" id="startError" role="alert"></p>
+      <div class="mfoot"><button class="primary" type="submit">Build my plan</button></div>
+    </form>`, { locked: true });
+}
+
+/** After a break or injury: build from what you're running now, from this week on. */
+function openRestart() {
+  const cs = P.currentStart(state), u = state.settings.units;
+  openModal(`
+    <form id="restartForm" novalidate>
+      <div class="mhead"><h2 id="modalTitle">Start again from where you are</h2><button type="button" class="icon" data-close aria-label="Close">✕</button></div>
+      <p class="exdesc">After a break, illness or injury, tell the plan what you’re running now. From this week, it builds again from there, as gently as before. Earlier weeks stay as they were, and your races are rechecked.</p>
+      <div class="formgrid">${startFields(u, cs.baseVol, cs.longRun)}</div>
+      <p class="error" id="restartError" role="alert"></p>
+      <div class="mfoot"><button type="button" data-close>Cancel</button><button class="primary" type="submit">Start from this week</button></div>
+    </form>`);
+}
+function readStart(f, errEl) {
+  const baseVol = Number(f.baseVol.value), longRun = Number(f.longRun.value);
+  if (!(baseVol > 0)) { errEl.textContent = 'Enter how much you run a week.'; return null; }
+  if (!(longRun > 0)) { errEl.textContent = 'Enter your longest recent run.'; return null; }
+  return { baseVol, longRun: Math.min(longRun, 60) };
+}
+
+
+/**
+ * Save finished weeks as they were: once a week is over, its plan is kept,
+ * so later changes to races or settings can't rewrite it.
+ */
+function freezeFinished() {
+  const due = P.weeksToFreeze(PLAN, state);
+  if (!due.length || !Object.keys(EX).length) return false;
+  for (const w of due) wkData(w.i).frozen = P.freezeWeek(w, { state, plan: PLAN, exercises: EX });
+  return true;
 }
 
 function refresh(opts) {
   genPlan();
+  if (freezeFinished()) { genPlan(); save(); }
   updateRaceNotes();
   updateSetupWarn();
-  selected = Math.min(N - 1, Math.max(0, selected));
+  selected = Math.min(PLAN.length - 1, Math.max(0, selected));
+  showSelected();
   renderChart(); renderSummary();
   if (opts && opts.week) renderWeek();
   if (opts && opts.days) renderDays();
 }
 function renderPlan() { renderSettings(); renderRaces(); renderLegend(); refresh({ week: true }); }
-function clampToday() { genPlan(); return Math.min(N - 1, Math.max(0, todayIdx())); }
+function clampToday() { genPlan(); winStart = null; return Math.min(PLAN.length - 1, Math.max(0, todayIdx())); }
 
 /* ---------- saving ---------- */
 let saveT = null, saving = Promise.resolve();
@@ -379,10 +525,10 @@ function openExport(kind) {
   const week = selected;
   const isWeek = kind === 'week';
   openModal(`
-    <div class="mhead"><h2 id="modalTitle">${isWeek ? `Export week ${week + 1}` : 'Export the plan'}</h2><button class="icon" data-close aria-label="Close">✕</button></div>
+    <div class="mhead"><h2 id="modalTitle">${isWeek ? `Export ${esc(weekRange(PLAN[week]))}` : 'Export the plan'}</h2><button class="icon" data-close aria-label="Close">✕</button></div>
     <p class="exdesc">${isWeek
       ? 'A PDF of this week’s day-by-day sessions, with full instructions for each workout.'
-      : 'A PDF of your races, a chart of the year and a week-by-week table of phases and mileage. Workout details aren’t included, so it’s easy to share.'}</p>
+      : 'A PDF of the 52 weeks on screen: your races, a chart and a week-by-week table of phases and mileage. Workout details aren’t included, so it’s easy to share.'}</p>
     ${isWeek ? '<label class="check"><input type="checkbox" id="exNotes"> Include my notes for this week</label>' : ''}
     <p class="exstatus" id="exStatus" role="status"></p>
     <div class="mfoot">
@@ -405,9 +551,11 @@ async function prepareExport() {
   // Export reads the saved plan, so save any pending changes first.
   if (!(await saveNow())) { if (job === exportJob) st.textContent = 'Your latest changes couldn’t be saved, so the PDF can’t be made yet. Try again in a moment.'; return; }
   const params = new URLSearchParams({ locale: navigator.language || 'en-GB' });
+  if (kind !== 'week') params.set('from', P.weekKey(PLAN[winStart])); // the weeks on screen
   if (notes) params.set('notes', '1');
-  const url = (kind === 'week' ? `/api/export/week/${week + 1}.pdf` : '/api/export/plan.pdf') + '?' + params;
-  const name = kind === 'week' ? `training-week-${week + 1}.pdf` : 'training-plan.pdf';
+  const weekOf = P.weekKey(PLAN[week]);
+  const url = (kind === 'week' ? `/api/export/week/${weekOf}.pdf` : '/api/export/plan.pdf') + '?' + params;
+  const name = kind === 'week' ? `training-week-${weekOf}.pdf` : 'training-plan.pdf';
   try {
     const res = await fetch(url, { credentials: 'same-origin' });
     if (!res.ok) {
@@ -435,14 +583,17 @@ function downloadExport() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
-  $('#exStatus').textContent = 'Downloaded ' + exportFile.name;
+  const name = exportFile.name;
+  closeModal();
+  toast('Downloaded ' + name);
 }
 
 async function shareExport() {
   if (!exportFile) return;
   try {
     await navigator.share({ files: [exportFile], title: exportFile.name });
-    $('#exStatus').textContent = 'Shared';
+    closeModal();
+    toast('Shared');
   } catch (e) {
     if (e.name !== 'AbortError') $('#exStatus').textContent = 'Couldn’t share: ' + e.message + '. Try downloading instead.';
   }
@@ -487,10 +638,18 @@ function exerciseHtml(e) {
 }
 
 const modal = $('#modal');
-function openModal(html) { exportJob++; delete modal.dataset.export; $('#modalBody').innerHTML = html; if (!modal.open) modal.showModal(); }
-function closeModal() { if (modal.open) modal.close(); }
+// A locked popup (getting started) only closes through its own button: not by
+// clicking outside it or pressing Escape, so its answers can't be skipped.
+function openModal(html, { locked = false } = {}) {
+  exportJob++; delete modal.dataset.export;
+  if (locked) modal.dataset.locked = '1'; else delete modal.dataset.locked;
+  $('#modalBody').innerHTML = html;
+  if (!modal.open) modal.showModal();
+}
+function closeModal() { delete modal.dataset.locked; if (modal.open) modal.close(); }
 modal.addEventListener('close', () => { exportJob++; exportFile = null; delete modal.dataset.export; });
-modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+modal.addEventListener('cancel', (e) => { if (modal.dataset.locked) e.preventDefault(); }); // Escape
+modal.addEventListener('click', (e) => { if (e.target === modal && !modal.dataset.locked) closeModal(); });
 
 function showExercise(slug, ctx) {
   const e = EX[slug];
@@ -510,7 +669,7 @@ function showExercise(slug, ctx) {
           <li>Fill the rest of the ${day.dist} ${U()} with easy running. Warm up first and cool down after, splitting the remaining distance between them.</li>
         </ol>
         <p class="small muted">If the main set and a 10-minute warm-up already come to more than ${day.dist} ${U()}, run the workout as written and trim an easy run later in the week.</p></div>` : ''}
-      ${slug === 'race-day' ? '' : `<label class="f">Do a different workout this day<select id="swapSel" data-week="${ctx.week}" data-day="${ctx.day}">${options}</select></label>
+      ${slug === 'race-day' || PLAN[ctx.week].frozen ? '' : `<label class="f">Do a different workout this day<select id="swapSel" data-week="${ctx.week}" data-day="${ctx.day}">${options}</select></label>
       ${day.swapped ? `<button class="link" id="unswap" data-week="${ctx.week}" data-day="${ctx.day}">Go back to the planned workout</button>` : ''}`}
     </div>`;
   }
@@ -923,6 +1082,7 @@ $('#deleteForm').addEventListener('submit', async (e) => {
 function resetDeleteButton() { const b = $('#deleteBtn'); delete b.dataset.confirm; b.textContent = 'Delete my account'; }
 $('#deleteForm').password.addEventListener('input', () => { if ($('#deleteBtn').dataset.confirm) { resetDeleteButton(); $('#deleteError').textContent = ''; } });
 
+let isNewPlan = false;
 async function startApp(user) {
   me = user;
   $('#auth').hidden = true; $('#app').hidden = false;
@@ -934,7 +1094,8 @@ async function startApp(user) {
   try {
     const [, plan] = await Promise.all([loadExercises(), api('/api/plan')]);
     state = normalize(plan.data);
-    status(plan.data ? 'Saved' : 'This is a starting plan. Change anything and it saves to your account.');
+    isNewPlan = !plan.data;
+    status(plan.data ? 'Saved' : '');
   } catch (e) {
     if (e.status === 401) return signedOut();
     status('Couldn’t load your plan: ' + e.message);
@@ -943,14 +1104,22 @@ async function startApp(user) {
   selected = clampToday();
   renderPlan();
   route();
+  if (isNewPlan) openGettingStarted(); // first time: ask about their running
 }
 
 /* ---------- plan events ---------- */
+$('#navEarlier').addEventListener('click', () => { winStart -= 13; clampWindow(); renderChart(); renderSummary(); });
+$('#navLater').addEventListener('click', () => { winStart += 13; clampWindow(); renderChart(); renderSummary(); });
+$('#navToday').addEventListener('click', () => {
+  winStart = P.defaultWindowStart(PLAN);
+  selected = Math.min(PLAN.length - 1, Math.max(0, todayIdx()));
+  refresh({ week: true });
+});
 $('#chart').addEventListener('click', (e) => { const t = e.target.closest('[data-w]'); if (t) { selected = +t.dataset.w; refresh({ week: true }); } });
 $('#chart').addEventListener('keydown', (e) => {
   const t = e.target.closest('[data-w]'); if (!t) return;
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selected = +t.dataset.w; refresh({ week: true }); focusBar(); }
-  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); selected = Math.min(N - 1, Math.max(0, +t.dataset.w + (e.key === 'ArrowRight' ? 1 : -1))); refresh({ week: true }); focusBar(); }
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); selected = Math.min(PLAN.length - 1, Math.max(0, +t.dataset.w + (e.key === 'ArrowRight' ? 1 : -1))); refresh({ week: true }); focusBar(); }
 });
 function focusBar() { const b = document.querySelector(`[data-w="${selected}"]`); if (b) b.focus(); }
 
@@ -1047,7 +1216,7 @@ $('#week').addEventListener('change', (e) => {
     // When the field is left: drop edits that match the suggestion, then redraw.
     const d = wkData(selected), k = el.dataset.dist;
     if (d.dist && d.dist[k] != null) {
-      const plain = P.sessions(PLAN[selected], { state: { ...state, weeks: { ...state.weeks, [selected]: { ...d, dist: {} } } }, plan: PLAN, exercises: EX })[k];
+      const plain = P.sessions(PLAN[selected], { state: { ...state, weeks: { ...state.weeks, [P.weekKey(PLAN[selected])]: { ...d, dist: {} } } }, plan: PLAN, exercises: EX })[k];
       if (plain && Math.abs(plain.dist - d.dist[k]) < 0.01) { delete d.dist[k]; if (!Object.keys(d.dist).length) delete d.dist; }
     }
     refresh({ days: true }); save(); return;
@@ -1085,26 +1254,34 @@ $('#addRace').addEventListener('click', () => {
 document.querySelectorAll('[data-s]').forEach((el) => {
   el.addEventListener('change', () => {
     const k = el.dataset.s, st = state.settings;
-    if (k === 'start') { if (!parse(el.value)) { el.value = st.start; return; } st.start = el.value; state.weeks = {}; }
+    if (k === 'start') { if (!parse(el.value)) { el.value = st.start; return; } st.start = el.value; }
     else if (k === 'units') {
       if (el.value !== st.units) {
         const f = el.value === 'mi' ? 0.621371 : 1.609344;
         st.baseVol = Math.round(st.baseVol * f); st.longRun = r1(st.longRun * f);
+        (state.restarts || []).forEach((r) => { r.baseVol = Math.round(r.baseVol * f); r.longRun = r1(r.longRun * f); });
         Object.values(state.weeks).forEach((w) => {
           if (w.override != null) w.override = Math.round(w.override * f);
           if (w.actual != null) w.actual = r1(w.actual * f);
           if (w.dist) for (const k in w.dist) w.dist[k] = r1(w.dist[k] * f);
           if (w.extras) for (const k in w.extras) w.extras[k].forEach((e) => { if (e.dist != null) e.dist = r1(e.dist * f); });
+          if (w.frozen) {
+            const z = w.frozen;
+            z.vol = Math.round(z.vol * f); z.total = r1(z.total * f); if (z.longRun != null) z.longRun = r1(z.longRun * f);
+            z.days.forEach((x) => { x.dist = r1(x.dist * f); (x.extras || []).forEach((e) => { e.dist = r1((e.dist || 0) * f); }); });
+          }
         });
         st.units = el.value;
       }
-    } else if (k === 'baseVol' || k === 'longRun') { const v = +el.value; if (!(v > 0)) { el.value = st[k]; return; } st[k] = v; }
+    }
     else st[k] = +el.value;
     renderSettings(); renderRaces(); refresh({ week: true }); save();
   });
 });
 
 $('#exportPlan').addEventListener('click', () => openExport('plan'));
+$('#openRestart').addEventListener('click', openRestart);
+
 
 /* ---------- library events ---------- */
 $('#exSearch').addEventListener('input', renderLibrary);
@@ -1114,6 +1291,29 @@ $('#exList').addEventListener('click', (e) => {
   const c = e.target.closest('[data-ex]'); if (c) showExercise(c.dataset.ex);
 });
 $('#newEx').addEventListener('click', () => exerciseForm(null, 'new'));
+
+/* ---------- getting started and fresh starts: form handling ---------- */
+modal.addEventListener('submit', (ev) => {
+  const f = ev.target;
+  if (f.id === 'startForm') {
+    ev.preventDefault();
+    const v = readStart(f, $('#startError')); if (!v) return;
+    Object.assign(state.settings, { start: iso(monday(new Date())), units: f.units.value, days: +f.days.value, longDay: +f.longDay.value, ...v });
+    state.restarts = [];
+    closeModal();
+    selected = clampToday();
+    renderPlan(); saveNow();
+    toast('Your plan is ready. Add your races in the Races panel, and it builds toward them.');
+  } else if (f.id === 'restartForm') {
+    ev.preventDefault();
+    const v = readStart(f, $('#restartError')); if (!v) return;
+    const from = iso(monday(new Date()));
+    state.restarts = (state.restarts || []).filter((r) => r.from !== from).concat([{ from, ...v }]);
+    closeModal();
+    renderSettings(); refresh({ week: true }); save();
+    toast('From this week, your plan builds from what you’re running now.');
+  }
+});
 
 /* ---------- boot ---------- */
 (async function boot() {

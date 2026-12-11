@@ -23,13 +23,14 @@ describe('index.html and app.js match', () => {
     assert.deepEqual(missing, [], `app.js uses ids that don't exist: ${missing.join(', ')}. Is index.html up to date?`);
   });
 
-  test('every setting in the setup panel is one the plan understands', () => {
+  test('every setting has a control: ongoing ones in Your running, the starting point when getting started', () => {
     const P = require('../public/plan.js');
     const known = Object.keys(P.defaults().settings);
     const inPage = [...html.matchAll(/data-s="(\w+)"/g)].map((m) => m[1]);
-    assert.ok(inPage.length >= 6);
+    assert.deepEqual(inPage.sort(), ['days', 'longDay', 'units']);
     for (const k of inPage) assert.ok(known.includes(k), `unknown setting ${k}`);
-    for (const k of known) assert.ok(inPage.includes(k), `setting ${k} has no control on the page`);
+    for (const k of ['baseVol', 'longRun']) assert.ok(app.includes(`name="${k}"`), `${k} is asked when getting started`);
+    assert.ok(!html.includes('data-s="start"'), 'the start date is set automatically');
   });
 
   test('the page loads plan.js before app.js', () => {
@@ -69,5 +70,63 @@ describe('appearance', () => {
     assert.match(css, /prefers-color-scheme:\s*dark/);
     assert.match(css, /:root:not\(\[data-theme="light"\]\)/);
     assert.match(css, /:root\[data-theme="dark"\]/);
+  });
+});
+
+describe('the app script starts without errors', () => {
+  // Runs app.js against a stand-in page: every element and property is a
+  // harmless dummy. That's enough to catch mistakes that stop the script as
+  // it loads (like using something before it's set up), which would show a
+  // blank page, without needing a real browser.
+  const vm = require('node:vm');
+  function dummy() {
+    const fn = function () { return proxy; };
+    const proxy = new Proxy(fn, {
+      get(target, key) {
+        if (key === Symbol.toPrimitive) return () => '';
+        if (key === 'then') return undefined; // not a promise
+        if (key === Symbol.iterator) return function* () {};
+        if (key === 'length') return 0;
+        return proxy;
+      },
+      set() { return true; },
+      apply() { return proxy; },
+      construct() { return proxy; },
+    });
+    return proxy;
+  }
+
+  test('loading plan.js and app.js throws nothing', async () => {
+    const errors = [];
+    const ctx = {
+      console, setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, Intl, Date, Math, JSON, Promise, Map, Set, Object, Array, Number, String, Boolean, RegExp, Error, Symbol,
+      document: dummy(), navigator: { language: 'en-GB' }, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      location: { hash: '', pathname: '/', search: '' }, history: { replaceState() {} },
+      fetch: () => Promise.reject(new Error('offline in tests')),
+      FormData: function () { return dummy(); }, File: function () {}, Blob: function () {},
+    };
+    ctx.window = ctx; ctx.self = ctx;
+    ctx.addEventListener = () => {};
+    vm.createContext(ctx);
+    vm.runInContext(read('plan.js'), ctx);
+    assert.ok(ctx.Planner, 'plan.js sets up Planner');
+    try { vm.runInContext(read('app.js'), ctx); } catch (e) { errors.push(e.message); }
+    await new Promise((r) => setTimeout(r, 50)); // let the start-up code settle
+    assert.deepEqual(errors, []);
+  });
+});
+
+describe('getting started', () => {
+  test('the popup can’t be closed by clicking outside or Escape, only by Build my plan', () => {
+    const fn = app.slice(app.indexOf('function openGettingStarted'), app.indexOf('function openRestart'));
+    assert.match(fn, /\{ locked: true \}/);
+    assert.match(app, /addEventListener\('cancel', \(e\) => \{ if \(modal\.dataset\.locked\) e\.preventDefault\(\); \}\)/);
+    assert.match(app, /e\.target === modal && !modal\.dataset\.locked/);
+  });
+
+  test('it names the settings that can be changed later', () => {
+    const fn = app.slice(app.indexOf('function openGettingStarted'), app.indexOf('function openRestart'));
+    assert.match(fn, /change your units, run days and long run day/);
+    assert.ok(!/last three/.test(fn));
   });
 });

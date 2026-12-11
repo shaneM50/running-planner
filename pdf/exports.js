@@ -168,13 +168,13 @@ function chart(L, plan, units, D) {
   const slot = w / plan.length, bw = slot * 0.68;
   let lastM = -1, lastX = -99;
   for (const wk of plan) {
-    const x = x0 + wk.i * slot + (slot - bw) / 2;
+    const x = x0 + (wk.i - plan[0].i) * slot + (slot - bw) / 2;
     const h = Math.max(0.5, baseY - yOf(wk.total));
     pg.rect(x, baseY - h, bw, h, { fill: wk.cutback ? lighten(C[wk.phase], 0.45) : C[wk.phase] });
     if (wk.races.length) pg.circle(x + bw / 2, baseY - h - 5, 2.4, { fill: C.race });
     const m = wk.start.getMonth();
     if (m !== lastM) {
-      if (x - lastX > 24) { pg.text(x, baseY + 4, D.fmt(wk.start, { month: 'short' }), { size: 7, color: C.muted }); lastX = x; }
+      if (x - lastX > 24) { pg.text(x, baseY + 4, D.fmt(wk.start, wk.start.getMonth() === 0 || wk.i === plan[0].i ? { month: 'short', year: 'numeric' } : { month: 'short' }), { size: 7, color: C.muted }); lastX = x; }
       lastM = m;
     }
   }
@@ -185,10 +185,20 @@ const phaseLabel = (wk) => P.PH[wk.phase].name + (wk.cutback ? ' (easier)' : '')
 const fmtVol = (v, units) => `${Number.isInteger(v) ? v : v.toFixed(1)} ${units}`;
 
 /* ---------- overall plan ---------- */
-function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }) {
+/**
+ * The overall plan for 52 weeks: from the week of `from` (a YYYY-MM-DD date,
+ * usually the first week on screen in the app), or by default from 8 weeks
+ * before today.
+ */
+function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date(), from }) {
   state = P.normalize(state);
   const D = dates(locale);
-  const plan = P.genPlan(state, { exercises });
+  const all = P.genPlan(state, { exercises, today: now });
+  const fromDate = P.parse(from);
+  let startIdx = fromDate ? Math.round((P.monday(fromDate) - all[0].start) / P.DAY / 7) : P.defaultWindowStart(all, now);
+  startIdx = Math.max(0, Math.min(startIdx, all.length - P.N));
+  const plan = all.slice(startIdx, startIdx + P.N);
+  plan.raceTargets = all.raceTargets;
   const units = state.settings.units;
   const doc = new PdfDocument({ title: 'Training plan', author: owner });
   const L = new Layout(doc, { footer: 'Training plan' + (owner ? ` for ${owner}` : '') });
@@ -201,12 +211,12 @@ function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }
   L.y += 34;
   L.text(D.range(first, last, { day: 'numeric', month: 'long', year: 'numeric' }), { size: 12, color: C.muted });
   L.gap(4);
-  L.text(`52 weeks, ${total.toLocaleString(D.locale)} ${units} in total. Biggest week: ${fmtVol(peak.total, units)} in week ${peak.i + 1}. ` +
+  L.text(`${plan.length} weeks, ${total.toLocaleString(D.locale)} ${units} in total. Biggest week: ${fmtVol(peak.total, units)}, the week of ${D.fmt(peak.start, { day: 'numeric', month: 'long' })}. ` +
     `${state.settings.days} run days a week, starting from ${fmtVol(state.settings.baseVol, units)} a week, with a strength session every week.`, { size: 10 });
   L.gap(14);
 
   // Races
-  const start = plan[0].start, end = P.addDays(start, 52 * 7);
+  const start = all[0].start, end = P.addDays(all[all.length - 1].start, 7);
   const races = state.races.map((r) => ({ ...r, d: P.parse(r.date) })).filter((r) => r.d)
     .sort((a, b) => a.d - b.d);
   L.heading('Races');
@@ -218,7 +228,6 @@ function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }
       { title: 'Date', width: 2.3, cell: (r) => ({ text: D.fmt(r.d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) }) },
       { title: 'Distance', width: 1.6, cell: (r) => ({ text: r.dist }) },
       { title: 'Priority', width: 1.1, cell: (r) => ({ text: r.priority, color: r.priority === 'A' ? C.race : C.ink, weight: r.priority === 'A' ? 'bold' : 'regular' }) },
-      { title: 'Plan week', width: 1.7, align: 'right', cell: (r) => ({ text: r.d < start || r.d >= end ? 'Outside plan' : String(Math.floor((r.d - start) / P.DAY / 7) + 1), color: r.d < start || r.d >= end ? C.muted : C.ink }) },
       { title: 'Builds to', width: 2.6, align: 'right', cell: (r) => {
         const t = plan.raceTargets && plan.raceTargets[r.id];
         if (!t) return { text: '' };
@@ -251,8 +260,7 @@ function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }
   // Week by week
   L.heading('Week by week');
   L.table([
-    { title: 'Week', width: 0.8, cell: (w) => ({ text: String(w.i + 1), weight: 'bold' }) },
-    { title: 'Dates', width: 2.4, cell: (w) => ({ text: D.range(w.start, P.addDays(w.start, 6), { day: 'numeric', month: 'short' }) }) },
+    { title: 'Week', width: 3.2, cell: (w) => ({ text: D.range(w.start, P.addDays(w.start, 6), { day: 'numeric', month: 'short', year: 'numeric' }), weight: 'bold' }) },
     { title: 'Phase', width: 2.1, cell: (w) => ({ text: phaseLabel(w), swatch: w.cutback ? lighten(C[w.phase], 0.45) : C[w.phase] }) },
     { title: 'Planned', width: 1.2, align: 'right', cell: (w) => ({ text: fmtVol(w.total, units), weight: w.phase === 'peak' ? 'bold' : 'regular' }) },
     { title: 'Race', width: 3, cell: (w) => ({ text: w.races.map((r) => `${r.name || r.dist} (${r.priority})`).join(', '), color: C.race, weight: 'bold' }) },
@@ -263,22 +271,25 @@ function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date() }
 }
 
 /* ---------- single week ---------- */
-function buildWeekPdf({ state, exercises, weekIndex, locale, includeNotes = false, owner = '', now = new Date() }) {
+/** One week, chosen by `weekOf` (any date in it, YYYY-MM-DD), or by `weekIndex`. */
+function buildWeekPdf({ state, exercises, weekIndex, weekOf, locale, includeNotes = false, owner = '', now = new Date() }) {
   state = P.normalize(state);
   const D = dates(locale);
-  const plan = P.genPlan(state, { exercises });
-  const wk = plan[weekIndex];
+  const plan = P.genPlan(state, { exercises, today: now });
+  const want = weekOf && P.parse(weekOf) ? P.iso(P.monday(P.parse(weekOf))) : null;
+  const wk = want ? plan.find((w) => P.weekKey(w) === want) : plan[weekIndex];
   if (!wk) throw new RangeError('No such week');
   const units = state.settings.units;
   const days = P.sessions(wk, { state, plan, exercises });
-  const data = state.weeks[wk.i] || {};
+  const data = P.weekData(state, wk);
   const end = P.addDays(wk.start, 6);
-  const doc = new PdfDocument({ title: `Training week ${wk.i + 1}`, author: owner });
-  const L = new Layout(doc, { footer: `Week ${wk.i + 1} of 52` + (owner ? `, ${owner}` : '') });
+  const weekName = `Week of ${D.fmt(wk.start, { day: 'numeric', month: 'long', year: 'numeric' })}`;
+  const doc = new PdfDocument({ title: `Training: ${weekName.toLowerCase()}`, author: owner });
+  const L = new Layout(doc, { footer: weekName + (owner ? `, ${owner}` : '') });
   const exName = (slug) => (exercises[slug] && exercises[slug].name) || 'Workout';
 
   // Title
-  L.page.text(L.margin, L.y, `Week ${wk.i + 1}`, { size: 26, weight: 'bold' });
+  L.page.text(L.margin, L.y, 'Training week', { size: 26, weight: 'bold' });
   L.page.text(L.margin, L.y + 8, D.range(wk.start, end, { day: 'numeric', month: 'long', year: 'numeric' }), { size: 12, color: C.muted, align: 'right', width: L.width });
   L.y += 36;
 

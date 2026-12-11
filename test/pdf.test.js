@@ -102,15 +102,17 @@ describe('overall plan PDF', () => {
     assert.ok(checkPdfStructure(buf).pages >= 2);
   });
 
-  test('includes the races, chart legend and all 52 weeks', () => {
+  test('includes the races, chart legend and 52 weeks, shown by date', () => {
     assert.match(text, /Training plan/);
     assert.match(text, /Valencia Marathon/);
     assert.match(text, /Carrera \(San Antón\)/);
     assert.match(text, /The year at a glance/);
     assert.match(text, /Week by week/);
-    const weekNumbers = text.split('\n').filter((l) => /^\d{1,2}$/.test(l)).map(Number);
-    for (let i = 1; i <= 52; i++) assert.ok(weekNumbers.includes(i), `week ${i}`);
+    const table = text.slice(text.indexOf('Week by week')).split('\n');
+    assert.equal(table.filter((l) => /^\d{1,2}\D.*\b20\d\d$/.test(l)).length, 52, 'one row per week, each a date range');
+    assert.ok(!table.includes('1') && !table.includes('52'), 'no week numbers');
   });
+
 
   test('leaves out workout details', () => {
     for (const name of ['Tempo run', 'How to do it', 'Marathon pace 2 × 20 min', 'Easy run + strides']) {
@@ -128,10 +130,29 @@ describe('overall plan PDF', () => {
     assert.match(t, /No races added yet/);
   });
 
-  test('flags races outside the plan', () => {
+  test('lists races before the plan starts too', () => {
     const s = state();
-    s.races.push({ id: 'x', name: 'Next year', date: P.iso(P.addDays(TODAY, 60 * 7)), dist: '5K', priority: 'C' });
-    assert.match(pdfText(buildPlanPdf({ state: s, now: NOW })).join('\n'), /Outside plan/);
+    s.races.push({ id: 'x', name: 'Last year', date: P.iso(P.addDays(TODAY, -30 * 7)), dist: '5K', priority: 'C' });
+    assert.match(pdfText(buildPlanPdf({ state: s, now: NOW })).join('\n'), /Last year/);
+  });
+
+
+  test('covers 52 weeks from the chosen week', () => {
+    const s = state({ races: [{ id: 'far', name: 'Faraway marathon', date: P.iso(P.addDays(TODAY, 90 * 7 + 6)), dist: 'Marathon', priority: 'A' }] });
+    // A window from 30 weeks in covers that week and the 51 after it.
+    const text = pdfText(buildPlanPdf({ state: s, now: NOW, from: P.iso(P.addDays(TODAY, 30 * 7)) })).join('\n');
+    const table = text.slice(text.indexOf('Week by week')).replace(/\x96/g, '–');
+    const range = (a) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).formatRange(a, P.addDays(a, 6)).replace(/[\u2009\u202f]/g, ' ');
+    assert.ok(table.includes(range(P.addDays(TODAY, 30 * 7))), 'starts with the week of 5 July 2027');
+    assert.ok(table.includes(range(P.addDays(TODAY, 81 * 7))), 'ends 52 weeks later');
+    assert.ok(!table.includes(range(P.addDays(TODAY, 29 * 7))) && !table.includes(range(P.addDays(TODAY, 82 * 7))));
+    assert.match(text, /Faraway marathon/);
+  });
+
+  test('a start beyond the plan is pulled back to its last 52 weeks', () => {
+    const s = state();
+    const text = pdfText(buildPlanPdf({ state: s, now: NOW, from: '2099-01-05' })).join('\n');
+    assert.match(text, /52 weeks/);
   });
 
   test('copes with a damaged saved plan', () => {
@@ -152,7 +173,8 @@ describe('weekly PDF', () => {
     const buf = buildWeekPdf({ state: s, exercises: EX, weekIndex: 17, locale: 'en-GB', now: NOW });
     checkPdfStructure(buf);
     const text = pdfText(buf).join('\n');
-    assert.match(text, /Week 18/);
+    assert.match(text, /Training week/);
+    assert.match(text, /Week of 5 April 2027/);
     assert.match(text, /Day by day/);
     for (const d of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) assert.ok(text.includes(d), d);
     assert.match(text, /Workout details/);
@@ -210,7 +232,8 @@ describe('weekly PDF', () => {
   });
 
   test('rejects weeks outside the plan', () => {
-    assert.throws(() => buildWeekPdf({ state: state(), exercises: EX, weekIndex: 52 }), RangeError);
+    assert.throws(() => buildWeekPdf({ state: state(), exercises: EX, weekIndex: 600 }), RangeError);
+    assert.throws(() => buildWeekPdf({ state: state(), exercises: EX, weekOf: '2045-01-02' }), RangeError);
     assert.throws(() => buildWeekPdf({ state: state(), exercises: EX, weekIndex: -1 }), RangeError);
   });
 

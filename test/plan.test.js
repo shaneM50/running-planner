@@ -31,6 +31,11 @@ describe('date and number helpers', () => {
     }
   });
 
+  test('parse rejects impossible dates instead of rolling them over', () => {
+    for (const bad of ['2026-13-01', '2026-02-30', '2026-00-10', '2027-02-29']) assert.equal(P.parse(bad), null, bad);
+    assert.deepEqual(P.parse('2028-02-29'), new Date(2028, 1, 29), 'a real leap day is fine');
+  });
+
   test('iso and parse round-trip', () => {
     const d = new Date(2027, 0, 5);
     assert.deepEqual(P.parse(P.iso(d)), d);
@@ -61,13 +66,13 @@ describe('date and number helpers', () => {
 });
 
 describe('defaults and normalize', () => {
-  test('defaults start on the Monday of today with one A marathon', () => {
+  test('defaults start on the Monday of today, with no races until you add them', () => {
     const s = P.defaults(new Date(2026, 11, 10));
     assert.equal(s.settings.start, '2026-12-07');
-    assert.equal(s.races.length, 1);
-    assert.equal(s.races[0].priority, 'A');
-    assert.equal(s.races[0].dist, 'Marathon');
+    assert.deepEqual(s.races, []);
+    assert.deepEqual(s.restarts, []);
   });
+
 
   test('normalize turns junk into a usable state', () => {
     for (const junk of [null, undefined, 42, 'x', []]) {
@@ -105,15 +110,15 @@ describe('defaults and normalize', () => {
   });
 
   test('normalize keeps saved weeks', () => {
-    const s = P.normalize({ weeks: { 3: { override: 40, notes: 'hi' } } });
-    assert.equal(s.weeks[3].override, 40);
+    const s = P.normalize({ settings: { start: '2026-12-07' }, weeks: { '2026-12-28': { override: 40, notes: 'hi' } } });
+    assert.equal(s.weeks['2026-12-28'].override, 40);
   });
 });
 
 describe('genPlan: structure', () => {
-  test('returns 52 consecutive weeks starting on Mondays', () => {
-    const plan = P.genPlan(makeState());
-    assert.equal(plan.length, 52);
+  test('returns consecutive weeks starting on Mondays, at least 2 years ahead', () => {
+    const plan = P.genPlan(makeState(), { today: TODAY });
+    assert.equal(plan.length, P.HORIZON);
     plan.forEach((w, i) => {
       assert.equal(w.i, i);
       assert.equal(w.start.getDay(), 1, `week ${i} starts on a Monday`);
@@ -130,9 +135,9 @@ describe('genPlan: structure', () => {
     assert.ok(phases(P.genPlan(makeState())).every((p) => p === 'base'));
   });
 
-  test('races outside the 52 weeks or without a date are ignored', () => {
-    const s = makeState({ races: [race(-2), race(60), { id: 'x', name: 'No date', dist: '5K', priority: 'A', date: '' }] });
-    assert.ok(phases(P.genPlan(s)).every((p) => p === 'base'));
+  test('races before the plan starts, more than 10 years away, or without a date are ignored', () => {
+    const s = makeState({ races: [race(-2), race(600), { id: 'x', name: 'No date', dist: '5K', priority: 'A', date: '' }] });
+    assert.ok(phases(P.genPlan(s, { today: TODAY })).every((p) => p === 'base'));
   });
 });
 
@@ -1293,5 +1298,258 @@ describe('marking a week as missed', () => {
 
   test('undoing (no longer missed) puts the plan back', () => {
     assert.deepEqual(plan({ 12: {} }).map((w) => w.vol), normal.map((w) => w.vol));
+  });
+});
+
+describe('weeks are stored by the date of their Monday', () => {
+  test('weeks saved by number in earlier versions move to the date they meant', () => {
+    const s = P.normalize({ settings: { start: '2026-12-07' }, weeks: { 0: { notes: 'first' }, 3: { override: 40 }, 51: { actual: 12 } } });
+    assert.deepEqual(Object.keys(s.weeks).sort(), ['2026-12-07', '2026-12-28', '2027-11-29']);
+    assert.equal(s.weeks['2026-12-07'].notes, 'first');
+    assert.equal(s.weeks['2026-12-28'].override, 40);
+  });
+
+  test('a start date mid-week converts from that week’s Monday', () => {
+    const s = P.normalize({ settings: { start: '2026-12-10' }, weeks: { 1: { notes: 'x' } } });
+    assert.deepEqual(Object.keys(s.weeks), ['2026-12-14']);
+  });
+
+  test('if a week exists both ways, the date wins', () => {
+    const s = P.normalize({ settings: { start: '2026-12-07' }, weeks: { 0: { notes: 'old' }, '2026-12-07': { notes: 'new' } } });
+    assert.equal(s.weeks['2026-12-07'].notes, 'new');
+  });
+
+  test('junk is dropped', () => {
+    const s = P.normalize({ settings: { start: '2026-12-07' }, weeks: { 0: null, abc: { x: 1 }, '2026-13-99x': {}, 2: 'nope' } });
+    assert.deepEqual(s.weeks, {});
+  });
+
+  test('the plan reads weeks by date', () => {
+    const state = P.normalize({ settings: { start: '2026-12-07', baseVol: 30 }, weeks: { '2026-12-28': { override: 44 } } });
+    const plan = P.genPlan(state);
+    assert.equal(plan[3].vol, 44);
+    assert.equal(P.weekKey(plan[3]), '2026-12-28');
+  });
+
+  test('changing the start date keeps every week’s data with its real week', () => {
+    const weeks = { '2027-01-04': { notes: 'Ran in the snow', override: 33 } };
+    const a = P.genPlan(P.normalize({ settings: { start: '2026-12-07' }, weeks }));
+    const b = P.genPlan(P.normalize({ settings: { start: '2026-12-21' }, weeks }));
+    const wa = a.find((w) => P.weekKey(w) === '2027-01-04'), wb = b.find((w) => P.weekKey(w) === '2027-01-04');
+    assert.equal(wa.i, 4);
+    assert.equal(wb.i, 2);
+    assert.equal(wa.vol, 33);
+    assert.equal(wb.vol, 33);
+    assert.equal(P.weekData({ weeks }, wb).notes, 'Ran in the snow');
+  });
+
+  test('a week before the plan starts is kept, just not shown', () => {
+    const s = P.normalize({ settings: { start: '2027-01-04' }, weeks: { '2026-12-07': { notes: 'history' } } });
+    assert.equal(s.weeks['2026-12-07'].notes, 'history');
+  });
+});
+
+describe('the plan rolls forward', () => {
+  test('it always reaches at least a year past today', () => {
+    for (const weeksIn of [0, 30, 100, 300]) {
+      const today = P.addDays(TODAY, weeksIn * 7);
+      const plan = P.genPlan(makeState(), { today });
+      assert.ok(plan.length >= weeksIn + 52, `${weeksIn} weeks in: ${plan.length} weeks`);
+      assert.equal(Math.round((plan[plan.length - 1].start - plan[0].start) / P.DAY), (plan.length - 1) * 7);
+      assert.ok(plan.every((w) => w.start.getDay() === 1), 'every week starts on a Monday, across daylight-saving changes');
+    }
+  });
+
+  test('a race years ahead extends the plan to it, with room for its recovery', () => {
+    const plan = P.genPlan(makeState({ races: [race(150, { dist: 'Marathon' })] }), { today: TODAY });
+    assert.ok(plan.length >= 150 + 4);
+    assert.equal(plan[150].phase, 'race');
+    assert.deepEqual(phases(plan).slice(151, 154), ['recovery', 'recovery', 'recovery']);
+  });
+
+  test('races a year apart each get their own build', () => {
+    const plan = P.genPlan(makeState({ settings: { baseVol: 20 }, races: [race(30, { dist: 'Half marathon' }), race(82, { dist: 'Half marathon' })] }), { today: TODAY });
+    assert.ok(!plan.raceTargets.r30HalfmarathonA && Object.keys(plan.raceTargets).length === 2);
+    for (const t of Object.values(plan.raceTargets)) assert.ok(!t.short);
+  });
+
+  test('it never goes beyond 10 years', () => {
+    const plan = P.genPlan(makeState(), { today: P.addDays(TODAY, 600 * 7) });
+    assert.equal(plan.length, P.MAX_WEEKS);
+  });
+
+  test('the view starts 8 weeks before today, within the plan', () => {
+    const plan = P.genPlan(makeState(), { today: P.addDays(TODAY, 40 * 7) });
+    assert.equal(P.defaultWindowStart(plan, P.addDays(TODAY, 40 * 7)), 32);
+    assert.equal(P.defaultWindowStart(plan, TODAY), 0, 'never before the start');
+    assert.equal(P.defaultWindowStart(plan, P.addDays(TODAY, 10000)), plan.length - P.N, 'never past the end');
+  });
+
+  test('history is kept: weeks long ago still carry their data', () => {
+    const state = P.normalize({ settings: { start: '2026-12-07', baseVol: 30 }, weeks: { '2026-12-14': { notes: 'first week back', actual: 28 } } });
+    const plan = P.genPlan(state, { today: new Date(2029, 5, 1) });
+    assert.ok(plan.length > 52 * 2);
+    assert.equal(P.weekData(state, plan[1]).notes, 'first week back');
+  });
+});
+
+
+describe('starting again after a break or injury', () => {
+  const at = (w) => P.iso(P.addDays(TODAY, w * 7));
+  const build = (restarts) => P.genPlan(P.normalize({
+    settings: { start: P.iso(TODAY), baseVol: 30, longRun: 12 },
+    races: [{ id: 'h', name: 'Half', date: P.iso(P.addDays(TODAY, 40 * 7 + 6)), dist: 'Half marathon', priority: 'A' }],
+    restarts,
+  }), { today: TODAY });
+  const normal = build([]);
+
+  test('from that week, the plan builds from the running entered then', () => {
+    const plan = build([{ from: at(12), baseVol: 15, longRun: 6 }]);
+    assert.ok(plan[12].restart);
+    const first = plan.slice(12).find((w) => !w.cutback);
+    assert.equal(first.vol, 15);
+    assert.ok(first.longRun <= 7);
+    assert.ok(plan[20].vol > 15, 'and builds again');
+  });
+
+  test('earlier weeks stay as they were', () => {
+    const plan = build([{ from: at(12), baseVol: 15, longRun: 6 }]);
+    assert.deepEqual(plan.slice(0, 12).map((w) => w.vol), normal.slice(0, 12).map((w) => w.vol));
+  });
+
+  test('races are rechecked from the fresh start', () => {
+    const plan = build([{ from: at(30), baseVol: 10, longRun: 5 }]);
+    assert.ok(plan.raceTargets.h.short);
+    assert.ok(!normal.raceTargets.h.short);
+  });
+
+  test('one fresh start per week (the latest), kept in date order; junk dropped', () => {
+    const s = P.normalize({ restarts: [{ from: '2027-03-03', baseVol: 20, longRun: 8 }, { from: '2027-01-04', baseVol: 10, longRun: 5 }, { from: '2027-03-01', baseVol: 25, longRun: 9 }, { from: 'soon', baseVol: 5, longRun: 2 }, { from: '2027-05-03', baseVol: 0, longRun: 3 }] });
+    assert.deepEqual(s.restarts.map((r) => [r.from, r.baseVol]), [['2027-01-04', 10], ['2027-03-01', 25]]);
+  });
+
+  test('what the plan is building from now: the latest fresh start so far, or the original start', () => {
+    const state = P.normalize({ settings: { start: '2026-12-07', baseVol: 30, longRun: 12 }, restarts: [{ from: '2027-02-01', baseVol: 18, longRun: 7 }, { from: '2027-09-06', baseVol: 22, longRun: 8 }] });
+    assert.deepEqual(P.currentStart(state, new Date(2027, 0, 10)), { from: '2026-12-07', baseVol: 30, longRun: 12, restart: false });
+    assert.deepEqual(P.currentStart(state, new Date(2027, 4, 10)), { from: '2027-02-01', baseVol: 18, longRun: 7, restart: true });
+  });
+});
+
+describe('finished weeks keep the plan they had', () => {
+  const now = P.addDays(TODAY, 10 * 7 + 2); // "today": a Wednesday, 10 weeks in
+  const base = () => P.normalize({
+    settings: { start: P.iso(TODAY), baseVol: 25, longRun: 9 },
+    races: [{ id: 'h', name: 'Half', date: P.iso(P.addDays(TODAY, 20 * 7 + 6)), dist: 'Half marathon', priority: 'A' }],
+  });
+  // Freeze what's finished, the way the app does when it loads.
+  function freeze(state) {
+    const plan = P.genPlan(state, { exercises: EX, today: now });
+    for (const w of P.weeksToFreeze(plan, state, now)) {
+      state.weeks[P.weekKey(w)] = { ...(state.weeks[P.weekKey(w)] || {}), frozen: P.freezeWeek(w, { state, plan, exercises: EX }) };
+    }
+    return state;
+  }
+
+  test('only weeks that have ended are saved', () => {
+    const state = base();
+    const plan = P.genPlan(state, { exercises: EX, today: now });
+    assert.deepEqual(P.weeksToFreeze(plan, state, now).map((w) => w.i), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  test('a snapshot has the phase, distance, long run and every day', () => {
+    const state = freeze(base());
+    const fz = state.weeks[P.iso(P.addDays(TODAY, 5 * 7))].frozen;
+    assert.ok(P.isFrozen(fz));
+    assert.equal(fz.days.length, 7);
+    assert.ok(fz.days.some((d) => d.extras && d.extras.some((e) => e.slug === 'strength')));
+  });
+
+  test('changing a race afterwards doesn’t rewrite finished weeks', () => {
+    const state = freeze(base());
+    const before = P.genPlan(state, { exercises: EX, today: now });
+    state.races[0].date = P.iso(P.addDays(TODAY, 12 * 7 + 6)); state.races[0].dist = '10K';
+    state.settings.days = 3;
+    const after = P.genPlan(state, { exercises: EX, today: now });
+    for (let i = 0; i < 10; i++) {
+      assert.equal(after[i].vol, before[i].vol, `week ${i}`);
+      assert.equal(after[i].phase, before[i].phase, `week ${i}`);
+      assert.deepEqual(P.sessions(after[i], { state, plan: after, exercises: EX }).map((d) => [d.slug, d.dist]),
+        P.sessions(before[i], { state, plan: before, exercises: EX }).map((d) => [d.slug, d.dist]), `week ${i} days`);
+    }
+    assert.notEqual(after[11].phase, before[11].phase, 'later weeks do change');
+  });
+
+  test('without snapshots, the same change would have rewritten them', () => {
+    const state = base();
+    const before = P.genPlan(state, { exercises: EX, today: now });
+    state.settings.days = 3;
+    state.races[0].date = P.iso(P.addDays(TODAY, 12 * 7 + 6));
+    const after = P.genPlan(state, { exercises: EX, today: now });
+    assert.ok(after.slice(0, 10).some((w, i) => w.phase !== before[i].phase || w.vol !== before[i].vol));
+  });
+
+  test('the weeks after carry on from the finished ones, without a jump', () => {
+    const state = freeze(base());
+    const plan = P.genPlan(state, { exercises: EX, today: now });
+    const lastFull = plan.slice(0, 10).filter((w) => !w.cutback && ['base', 'build', 'peak'].includes(w.phase)).pop();
+    const next = plan.slice(10).find((w) => !w.cutback && ['base', 'build', 'peak'].includes(w.phase));
+    assert.ok(next.vol >= lastFull.vol && next.vol <= Math.round(lastFull.vol * 1.25) + 1, `${lastFull.vol} then ${next.vol}`);
+  });
+
+  test('finished weeks’ days can’t be edited, swapped or added to', () => {
+    const state = freeze(base());
+    const k = P.iso(P.addDays(TODAY, 3 * 7));
+    state.weeks[k] = { ...state.weeks[k], dist: { 1: 30 }, swaps: { 2: 'fartlek' }, extras: { 3: [{ slug: 'cross-training' }] }, override: 99 };
+    const plan = P.genPlan(state, { exercises: EX, today: now });
+    const days = P.sessions(plan[3], { state, plan, exercises: EX });
+    assert.equal(plan[3].vol, state.weeks[k].frozen.vol);
+    assert.ok(days.every((d) => !d.editable));
+    assert.deepEqual(days.map((d) => [d.slug, d.dist]), state.weeks[k].frozen.days.map((d) => [d.slug, d.dist]));
+  });
+
+  test('logs on finished weeks still count: a missed week still holds the next one', () => {
+    const state = freeze(base());
+    state.weeks[P.iso(P.addDays(TODAY, 9 * 7))].actual = 0;
+    const plan = P.genPlan(state, { exercises: EX, today: now });
+    assert.ok(plan[9].short);
+    assert.ok(plan.slice(10).find((w) => ['base', 'build', 'peak'].includes(w.phase)).held);
+  });
+
+  test('damaged snapshots are ignored', () => {
+    const state = base();
+    state.weeks[P.iso(TODAY)] = { frozen: { phase: 'nap', vol: 'x', days: [] } };
+    const plan = P.genPlan(state, { exercises: EX, today: now });
+    assert.ok(!plan[0].frozen);
+  });
+});
+
+describe('missed weeks with no race ahead', () => {
+  const now = P.addDays(TODAY, 30 * 7);
+  const at = (w) => P.iso(P.addDays(TODAY, w * 7));
+  const plan = (weeks, extra = {}) => P.genPlan(P.normalize({ settings: { start: P.iso(TODAY), baseVol: 20, longRun: 8, days: 4 }, races: [], weeks, ...extra }), { today: now });
+  const full = (p, from, to) => p.slice(from, to).filter((w) => !w.cutback);
+
+  test('after missed weeks, volume rebuilds to where it was, then holds there', () => {
+    const p = plan({ [at(4)]: { missed: true, actual: 0 }, [at(5)]: { missed: true, actual: 0 }, [at(6)]: { missed: true, actual: 0 } });
+    assert.ok(Math.min(...full(p, 5, 9).map((w) => w.vol)) < 20, 'drops after the missed weeks');
+    assert.ok(full(p, 14, 30).every((w) => w.vol === 20), 'back to 20 and holding');
+    assert.ok(p.every((w) => w.vol <= 20), 'never above where it was');
+  });
+
+  test('the rebuild is gentle: at most 10% a week', () => {
+    const p = plan({ [at(4)]: { missed: true, actual: 0 }, [at(5)]: { missed: true, actual: 0 } });
+    const f = full(p, 6, 20);
+    for (let i = 1; i < f.length; i++) assert.ok(f[i].vol <= Math.round(f[i - 1].vol * 1.1) + 1, `${f[i - 1].vol} then ${f[i].vol}`);
+  });
+
+  test('the long run comes back too', () => {
+    const p = plan({ [at(4)]: { missed: true, actual: 0 }, [at(5)]: { missed: true, actual: 0 } });
+    assert.ok(full(p, 6, 8).some((w) => w.longRun < 8));
+    assert.ok(full(p, 20, 30).every((w) => w.longRun === 8));
+  });
+
+  test('after a fresh start, it holds at the fresh start’s level and rebuilds to that', () => {
+    const p = plan({ [at(14)]: { missed: true, actual: 0 }, [at(15)]: { missed: true, actual: 0 } }, { restarts: [{ from: at(10), baseVol: 15, longRun: 6 }] });
+    assert.ok(full(p, 25, 30).every((w) => w.vol === 15));
   });
 });

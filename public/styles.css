@@ -338,3 +338,17 @@ label.check.easier input{width:16px;height:16px}
 .themepick{border:none;margin:14px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px 22px}
 .themepick label.check{margin-top:0}
 .themepick input{accent-color:var(--build);width:18px;height:18px}
+
+/* ---------- moving through the plan ---------- */
+.chartnav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:22px}
+.chartnav #navRange{margin:0 auto 0 4px;order:2}
+.chartnav #navEarlier{order:1}
+.chartnav #navToday{order:3}
+.chartnav #navLater{order:4}
+.strip .ml.yr{fill:var(--ink);font-weight:600}
+.years{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:8px;color:var(--muted)}
+.years strong{color:var(--ink);margin-right:2px}
+.years .now strong{color:var(--build)}
+@media (max-width:640px){
+  .chartnav #navRange{order:5;width:100%;margin:0}
+}

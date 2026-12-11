@@ -442,7 +442,7 @@ describe('PDF exports', () => {
 
   test('exports need a session', async () => {
     assert.equal((await client(srv.base).get('/api/export/plan.pdf')).status, 401);
-    assert.equal((await client(srv.base).get('/api/export/week/1.pdf')).status, 401);
+    assert.equal((await client(srv.base).get('/api/export/week/2026-12-07.pdf')).status, 401);
   });
 
   test('explains that the plan must be saved first', async () => {
@@ -470,15 +470,15 @@ describe('PDF exports', () => {
     const c = await signedIn(srv.base);
     const { slug } = (await c.post('/api/exercises', newWorkout({ name: 'Retiro park loops' }))).json.exercise;
     await c.put('/api/plan', { data: savedPlan({ weeks: { 2: { swaps: { 1: slug }, notes: 'private note' } } }) });
-    const r = await rawGet(c, '/api/export/week/3.pdf');
+    const r = await rawGet(c, '/api/export/week/2026-12-21.pdf');
     assert.equal(r.status, 200);
-    assert.equal(r.headers.get('content-disposition'), 'attachment; filename="training-week-3.pdf"');
+    assert.equal(r.headers.get('content-disposition'), 'attachment; filename="training-week-2026-12-21.pdf"');
     const text = pdfText(r.buf).join('\n');
-    assert.match(text, /Week 3/);
+    assert.match(text, /Week of 21 December 2026/);
     assert.match(text, /Retiro park loops/);
     assert.match(text, /6 × 90 s uphill/);
     assert.ok(!text.includes('private note'));
-    const withNotes = pdfText((await rawGet(c, '/api/export/week/3.pdf?notes=1')).buf).join('\n');
+    const withNotes = pdfText((await rawGet(c, '/api/export/week/2026-12-21.pdf?notes=1')).buf).join('\n');
     assert.match(withNotes, /private note/);
   });
 
@@ -491,12 +491,13 @@ describe('PDF exports', () => {
     assert.ok(!text.includes('Secret session'));
   });
 
-  test('first and last weeks work; others are 404', async () => {
+  test('weeks are found by date; dates outside the plan are 404', async () => {
     const c = await signedIn(srv.base);
     await c.put('/api/plan', { data: savedPlan() });
-    assert.equal((await rawGet(c, '/api/export/week/1.pdf')).status, 200);
-    assert.equal((await rawGet(c, '/api/export/week/52.pdf')).status, 200);
-    for (const w of ['0', '53', '999', 'x', '-1']) {
+    assert.equal((await rawGet(c, '/api/export/week/2026-12-07.pdf')).status, 200, 'the first week');
+    assert.equal((await rawGet(c, '/api/export/week/2026-12-10.pdf')).status, 200, 'any day of a week finds it');
+    assert.equal((await rawGet(c, '/api/export/week/2027-11-29.pdf')).status, 200);
+    for (const w of ['2026-11-30', '2045-01-01', '2026-13-40', 'x', '3']) {
       assert.equal((await c.get(`/api/export/week/${w}.pdf`)).status, 404, w);
     }
   });
@@ -504,7 +505,7 @@ describe('PDF exports', () => {
   test('an odd locale doesn’t break the export', async () => {
     const c = await signedIn(srv.base);
     await c.put('/api/plan', { data: savedPlan() });
-    const r = await rawGet(c, '/api/export/week/1.pdf?locale=%3Cscript%3E');
+    const r = await rawGet(c, '/api/export/week/2026-12-07.pdf?locale=%3Cscript%3E');
     assert.equal(r.status, 200);
     assert.match(pdfText(r.buf).join('\n'), /Monday/);
   });
@@ -735,5 +736,26 @@ describe('per-account limit on wrong passwords', () => {
       assert.equal((await u.request('DELETE', '/api/account', { body: { password: 'correct horse' } })).status, 429, 'deleting the account is blocked too');
       assert.equal((await u.get('/api/plan')).status, 200, 'still signed in');
     } finally { await s.close(); }
+  });
+});
+
+describe('PDFs for a plan longer than a year', () => {
+  test('a week more than a year ahead can be exported; one beyond the plan can’t', async () => {
+    const c = await signedIn(srv.base);
+    const start = '2026-12-07';
+    await c.put('/api/plan', { data: { settings: { start, baseVol: 30 }, races: [{ id: 'm', name: 'Far marathon', date: '2028-06-04', dist: 'Marathon', priority: 'A' }], weeks: {} } });
+    const ok = await fetch(srv.base + '/api/export/week/2028-05-22.pdf', { headers: { cookie: c.cookie } });
+    assert.equal(ok.status, 200);
+    assert.equal((await c.get('/api/export/week/2040-01-02.pdf')).status, 404);
+  });
+
+  test('the overall PDF takes a starting week', async () => {
+    const c = await signedIn(srv.base);
+    // A race in 2029 makes the plan long enough for a window starting in March 2027.
+    await c.put('/api/plan', { data: { settings: { start: '2026-12-07', baseVol: 30 }, races: [{ id: 'f', name: 'Far', date: '2029-05-06', dist: '10K', priority: 'C' }], weeks: {} } });
+    const r = await fetch(srv.base + '/api/export/plan.pdf?from=2027-03-01', { headers: { cookie: c.cookie } });
+    assert.equal(r.status, 200);
+    const { pdfText } = require('./helpers');
+    assert.match(pdfText(Buffer.from(await r.arrayBuffer())).join('\n'), /March 2027/);
   });
 });

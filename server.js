@@ -678,21 +678,23 @@ async function createApp({
     const state = await loadPlanFor(user);
     const rows = await listExercises(user.id);
     const exercises = Object.fromEntries(rows.map((r) => [r.slug, rowToExercise(r)]));
-    const buf = buildPlanPdf({ state, exercises, locale: query.get('locale') });
+    const buf = buildPlanPdf({ state, exercises, locale: query.get('locale'), from: query.get('from') || undefined });
     sendPdf(res, buf, 'training-plan.pdf');
   });
 
-  route('GET', /^\/api\/export\/week\/(\d{1,3})\.pdf$/, async (req, res, { user, params, query }) => {
-    const week = Number(params[0]);
-    if (week < 1 || week > 52) throw new HttpError(404, 'Weeks run from 1 to 52');
+  // A week's PDF, by the date of any day in it (YYYY-MM-DD).
+  route('GET', /^\/api\/export\/week\/(\d{4}-\d{2}-\d{2})\.pdf$/, async (req, res, { user, params, query }) => {
     const state = await loadPlanFor(user);
     const rows = await listExercises(user.id);
     const exercises = Object.fromEntries(rows.map((r) => [r.slug, rowToExercise(r)]));
-    const buf = buildWeekPdf({
-      state, exercises, weekIndex: week - 1, locale: query.get('locale'),
-      includeNotes: query.get('notes') === '1',
-    });
-    sendPdf(res, buf, `training-week-${week}.pdf`);
+    let buf;
+    try {
+      buf = buildWeekPdf({ state, exercises, weekOf: params[0], locale: query.get('locale'), includeNotes: query.get('notes') === '1' });
+    } catch (err) {
+      if (err instanceof RangeError) throw new HttpError(404, 'That week isn’t in your plan');
+      throw err;
+    }
+    sendPdf(res, buf, `training-week-${params[0]}.pdf`);
   });
 
   /* ---------- server ---------- */

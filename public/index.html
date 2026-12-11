@@ -95,10 +95,17 @@
       <button id="exportPlan">Export plan PDF</button>
     </header>
 
+    <div class="chartnav" role="group" aria-label="Move through the plan">
+      <button type="button" id="navEarlier" aria-label="Earlier weeks">‹ Earlier</button>
+      <span id="navRange" class="small muted" aria-live="polite"></span>
+      <button type="button" id="navToday">Today</button>
+      <button type="button" id="navLater" aria-label="Later weeks">Later ›</button>
+    </div>
     <section class="strip" aria-label="Weekly volume for the year">
-      <svg id="chart" viewBox="0 0 1074 250" role="group" aria-label="52 weeks, select one to see its sessions"></svg>
+      <svg id="chart" viewBox="0 0 1074 250" role="group" aria-label="52 weeks of the plan, select one to see its sessions"></svg>
     </section>
     <div class="legend" id="legend"></div>
+    <div class="years small" id="years" aria-label="Distance by year"></div>
 
     <div class="cols">
       <section class="panel" id="week" aria-live="polite"></section>
@@ -110,14 +117,12 @@
           <div style="margin-top:12px"><button class="primary" id="addRace">Add race</button></div>
         </section>
         <section class="panel">
-          <h2>Your setup</h2>
+          <h2>Your running</h2>
+          <p class="help" id="buildingFrom"></p>
           <div class="grid2" style="margin-top:14px">
-            <label class="f">Plan starts<input type="date" data-s="start"></label>
             <label class="f">Units
               <select data-s="units"><option value="km">Kilometres</option><option value="mi">Miles</option></select>
             </label>
-            <label class="f"><span>Current weekly volume (<span class="u"></span>)</span><input type="number" min="5" max="300" step="1" data-s="baseVol"></label>
-            <label class="f"><span>Longest recent run (<span class="u"></span>)</span><input type="number" min="1" max="60" step="0.5" data-s="longRun"></label>
             <label class="f">Run days per week
               <select data-s="days"><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select>
             </label>
@@ -129,7 +134,8 @@
             </label>
           </div>
           <p class="help" id="setupWarn" role="status"></p>
-          <p class="help">Use what you’ve run recently without injury. Each A race sets the peak weekly volume and long run its distance needs, and volume rises only as fast as it needs to get there, never above the safe maximum weekly increase for your volume. Every fourth week is a recovery week, and every week includes a strength session. With up to 5 run days, there’s a rest day before and after the long run. Changing these updates every week you haven’t set by hand.</p>
+          <p class="help">Each A race sets the peak weekly volume and long run its distance needs, and volume rises only as fast as it needs to get there, never above the safe maximum weekly increase for your volume. Every fourth week is a recovery week, and every week includes a strength session. With up to 5 run days, there’s a rest day before and after the long run.</p>
+          <p class="help"><button type="button" class="link" id="openRestart">Starting again after a break or injury?</button></p>
         </section>
       </div>
     </div>

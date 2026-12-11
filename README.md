@@ -2,7 +2,7 @@
 
 A web app for planning a full year of running training around the races you care about.
 
-You tell it your goal races and how much you run now. Each race distance sets how far the plan builds, following established coaching guidelines and erring on the cautious side. It lays out 52 weeks of training: easy base building, harder build and peak blocks, a taper before each key race, and recovery afterwards. Each week gets a day-by-day schedule of workouts. Every workout links to a library entry explaining what it is, why you're doing it, how to run it, and how hard it should feel.
+You tell it your goal races and how much you run now. Each race distance sets how far the plan builds, following established coaching guidelines and erring on the cautious side. It lays out your training from your start date to at least a year ahead, and keeps rolling forward, so you can use it for years: easy base building, harder build and peak blocks, a taper before each key race, and recovery afterwards. Each week gets a day-by-day schedule of workouts. Every workout links to a library entry explaining what it is, why you're doing it, how to run it, and how hard it should feel.
 
 As the year goes on, you tick off sessions, log what you actually ran, keep notes, and swap workouts to fit your life. You can export the whole plan, or any single week, as a PDF to send to a coach, a training partner or yourself. Everything is saved to your account on the server, and the app works on phones, tablets and desktops.
 
@@ -26,7 +26,7 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 
 ## Features
 
-- **A year at a glance.** A chart of all 52 weeks shows planned mileage as bars, coloured by training phase. It also marks your races, today's week, and what you actually ran.
+- **A year at a glance, for years.** A chart of 52 weeks at a time shows planned mileage as bars, coloured by training phase, with your races, today's week and what you actually ran. Move back through your history or forward to races years ahead, with planned and logged totals for each year.
 - **Plans built around your races.** A races get a full build, peak and taper. B races get a short taper. C races are treated as training runs. Recovery weeks follow automatically.
 - **Coaching-guide progression.** Each race distance sets a peak weekly volume and peak long run. Mileage rises only as fast as it needs to get there, never above the safe maximum weekly increase, with a recovery week after every three build weeks. If a race is too soon to build safely, the plan says so.
 - **Several workouts per day.** Add any workout from your library to a day, such as strength or cross-training after an easy run, or a second run with its own distance.
@@ -53,24 +53,27 @@ You're signed in straight away. We also send you an email with a link to confirm
 
 You'll stay signed in for 30 days on that device.
 
-### 2. Set up your training
+### 2. Tell it about your running
 
-In the **Your setup** panel:
+The first time you sign in, **Let's build your plan** asks a few questions. It stays open until you click **Build my plan**, so the plan always starts from your answers:
 
-| Setting | What it does |
+| Question | What it's for |
 | --- | --- |
-| **Plan starts** | The first week of your plan. Any date snaps to that week's Monday. |
-| **Units** | Kilometres or miles. Switching converts everything, including your logged mileage. |
-| **Current weekly volume** | What you run in a typical week right now. Week 1 starts here. |
-| **Longest recent run** | Your longest run lately, completed without injury. The long run builds from here. |
-| **Run days per week** | 3 to 7. Controls how many runs each week has. Up to 5 keeps a rest day either side of the long run. |
-| **Long run day** | Which day your long run falls on. Workouts and rest days are arranged around it. |
+| **Units** | Kilometres or miles. |
+| **How much you run a week now** | Use what you've run in the last few weeks without pain or injury. Your plan builds from here. |
+| **Your longest run lately** | The long run builds from here. |
+| **Run days per week** | 3 to 7. Up to 5 keeps a rest day either side of the long run. |
+| **Long run day** | Workouts and rest days are arranged around it. |
 
-Changing these updates every week you haven't set by hand. Changing the **start date** clears weekly edits such as overrides, ticks, notes and swaps. This is because every week moves to a different date.
+Your plan starts this week; there's no start date to set. After that, you don't need to update your weekly volume or long run as you get fitter: the plan, and what you log, show where you are now.
+
+**Your running** (on the Plan page) shows what the plan is building from, and lets you change your units, run days and long run day at any time. Changing them updates every week you haven't set by hand.
+
+**Starting again after a break or injury?** Use this link in **Your running** to enter what you're running now. From this week on, the plan builds again from there, as gently as before, and your races are rechecked. Earlier weeks stay as they were. Each fresh start simply replaces what the plan builds from; there's nothing to undo or keep track of.
 
 ### 3. Add your races
 
-A new plan includes a sample spring marathon so you can see how a plan looks. Edit or remove it, then use **Add race** for each race. For each one, set:
+Use **Add race** for each upcoming race. Without races, your plan holds your current volume steady; with them, it builds toward each one. For each race, set:
 
 - **Name**
 - **Date**
@@ -80,9 +83,18 @@ A new plan includes a sample spring marathon so you can see how a plan looks. Ed
   - **B:** races you want to finish comfortably but not race all out, such as a half marathon before an A half you're racing for a time. You still need to be ready to finish, so the plan builds toward a B race's targets (the same peak volume and long run for its distance) by the week before it, then carries on toward your next A race. B races get a lighter week beforehand and a shorter recovery after, and their card in the Races panel shows what they build to or flags them if they're too soon.
   - **C:** training races. The race week is adjusted to fit the race in, but nothing else changes.
 
-Each race card shows which week of the plan it falls in. It also warns you if the date is outside the plan's 52 weeks.
+Each race card shows how far away it is ("In 17 weeks"). It also warns you if the date is before the plan starts.
 
 ### 4. Read the chart
+
+The plan starts the week you begin and always reaches at least 2 years past today, further if you've added a race beyond that (up to 10 years ahead). It keeps rolling forward as time passes, so there's no need to start a new plan each year. The chart shows 52 weeks at a time, opening 8 weeks before today:
+- **‹ Earlier** and **Later ›** move a quarter (13 weeks) at a time, back through your history or forward to races ahead. The dates on screen are shown between them.
+- **Today** jumps back to the current view.
+- Below the legend, each calendar year shows its planned distance, and what you've logged.
+
+The summary above the chart, and **Export plan PDF**, cover the 52 weeks on screen.
+
+**Finished weeks are kept as they were.** Once a week is over, its plan (phase, distance, long run and each day's workouts) is saved as it stood. Later changes to races or settings only affect this week and the weeks ahead, and the plan carries on smoothly from what came before. A finished week's plan can't be edited, but you can still log what you ran, tick off sessions, mark it as missed and add notes.
 
 Each bar is one week. Its height is the planned mileage and its colour is the training phase:
 
@@ -140,6 +152,7 @@ To change it for a week, remove it with **×** and, if you want it on a differen
 - **After one short week,** the next week repeats your last full week instead of rising.
 - **After two or more short weeks in a row,** it steps back to about 80% of your last full week, then builds again.
 - **The long run steps back the same way,** and the missed kilometres are never added back later.
+- **Then it builds back up.** With a race ahead, toward the race's targets as usual. With no race ahead, back to the level you were holding before (your starting volume, or where you settled after a race or a fresh start), at most 10% a week, and then it holds there again.
 
 **I missed this week** counts straight away, even for this week or one ahead (say, a planned holiday), so the following week adjusts immediately; **Undo** takes it back. A number you type is only judged once the week is over, so logging a week in progress doesn't trigger anything early. The week explains what happened. **Keep the plan as it was** undoes it for that week, and **Hold this week instead** puts it back. Your races are rechecked too: if the lost time means a race can't be reached safely, its card says so. Only weeks you log or mark as missed are judged.
 
@@ -178,10 +191,10 @@ There are two exports:
 
 | Export | Where to find it | What's in it |
 | --- | --- | --- |
-| **Overall plan** | **Export plan PDF** under the summary at the top of the plan | Your races, a chart of the year, what each phase is for, and a table of all 52 weeks with dates, phase, planned mileage and races. Workout details are left out, so it's a clean overview to share. |
+| **Overall plan** | **Export plan PDF** under the summary at the top of the plan | The 52 weeks on screen: your races, a chart, what each phase is for, and a week-by-week table with dates, phase, planned mileage and races. Workout details are left out, so it's a clean overview to share. |
 | **Single week** | **Export week PDF** in the week panel | Each day's session and distance, the weekly total and any logged mileage, then full instructions for every workout that week: why, step by step, effort and tips. Tick **Include my notes for this week** to add your notes. |
 
-When you choose an export, the app saves any pending changes, builds the PDF and shows **Download PDF**. On phones and tablets that support it, a **Share** button also appears. It opens your device's share sheet, so you can send the PDF straight to WhatsApp, Mail, Messages or AirDrop.
+When you choose an export, the app saves any pending changes, builds the PDF and shows **Download PDF**. On phones and tablets that support it, a **Share** button also appears. It opens your device's share sheet, so you can send the PDF straight to WhatsApp, Mail, Messages or AirDrop. The popup closes by itself once the PDF is downloaded or shared.
 
 Dates in the PDF use your browser's language, for example "Lunes, 7 dic" in Spanish.
 
@@ -189,7 +202,7 @@ Dates in the PDF use your browser's language, for example "Lunes, 7 dic" in Span
 
 Everything works the same on a phone:
 - The chart is wider than the screen, so swipe it sideways to see the whole year. It scrolls to keep the selected week in view.
-- The week panel, races and setup stack in a single column.
+- The week panel, races and **Your running** stack in a single column.
 - Workout details and exports open as a sheet from the bottom of the screen.
 
 
@@ -261,7 +274,7 @@ Percentages are of the level you raced off. "Base" means 80% of that level, not 
 Volume comes back before intensity: the first recovery week is all easy running, later recovery weeks allow strides, and the first week back at base has one light workout (a fartlek). That keeps hard efforts away for roughly a day per mile raced, about 2 weeks after a half and 3–4 after a marathon. The week's description in the app lists the signs to hold back for: lingering soreness, heavy legs on easy runs, a raised resting heart rate, poor sleep, or a pain that doesn't ease as you run. To give yourself more time, change the next week's phase to Recovery.
 
 **Weekly volume.**
-- Week 1 is your current volume.
+- Your first week is your current volume (or, after a fresh start, the running you entered then).
 - Volume rises toward the next A race's peak at the smallest steady rate that gets there in time. That's usually 5–10% a week or less: a race far away rises gently, and many weeks rise only a little.
 - The safe maximum weekly increase for your volume is the ceiling, never the target:
 
@@ -340,7 +353,9 @@ Browser                                  Server (Node.js)
                                          └──────────────────────────────┘
 ```
 
-- **The plan is computed in the browser.** The server stores only your inputs: settings, races, overrides, ticks, notes and swaps. These are saved as a single JSON document per user. The 52-week plan is rebuilt from them each time, so improving the logic in `plan.js` improves everyone's plan without migrating any data.
+- **Finished weeks are saved as snapshots.** When the app loads, any week that has ended gets a snapshot of its plan stored with it (`frozen`: phase, distance, long run and days). The plan uses the snapshot for that week instead of recalculating it, and grows the following weeks on from it. Snapshots take about half a kilobyte a week, so ten years of history is around 240 KB.
+- **Weeks are stored by date.** Each week's notes, logs and edits are saved under the date of its Monday (for example `2026-12-07`), not its position in the plan, so they stay with the right week whatever the start date. Plans saved by earlier versions, which numbered their weeks, are converted automatically when they load.
+- **The plan is computed in the browser.** The server stores only your inputs: settings, races, overrides, ticks, notes and swaps. These are saved as a single JSON document per user. The plan is rebuilt from them each time, so improving the logic in `plan.js` improves everyone's plan without migrating any data.
 - **The workout library lives in the database.** Built-in workouts are written from `exercises.seed.js` every time the server starts, so edits to that file roll out automatically. Custom workouts are rows belonging to a user. Plans refer to workouts by a stable `slug`, so renaming a workout never breaks a plan.
 - **PDFs are generated on the server.** They use the same `plan.js` as the browser, so a PDF always matches what you see in the app. The small PDF writer in `pdf/writer.js` handles pages, text, shapes and word wrapping. `pdf/exports.js` lays out the two documents.
 - **Emails are sent in the background.** The server answers straight away and hands the email to your email provider afterwards, so a "forgot password" request takes the same time whether or not the account exists. The SMTP client in `mail/mailer.js` refuses to send over an unencrypted connection unless you explicitly allow it. Without `SMTP_HOST` set, emails are printed to the terminal instead, which is handy for local development.
@@ -567,6 +582,11 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - phases around A, B and C races, including races early in the year and races close together
 - the coaching guide: peak volume and long run by race distance, holding volume for runners already above a target, never rising more than the safe maximum for the current volume, rising only as much as needed and flagging steep builds, flagging races too soon to build for, recovery weeks every fourth week (third for newer runners), and the long run's growth, timing and share of the week
 - one quality session a week at most, none in the first four weeks, and intervals or tempo by distance
+- the rolling plan: always reaching a year past today, extending to races years ahead with room for recovery, never beyond 10 years, the default view, and history kept
+- finished weeks: only ended weeks are saved, snapshots keep their days, race and setting changes don't rewrite them, the weeks after carry on without a jump, edits to finished weeks are ignored, logs still count, and damaged snapshots are ignored
+- fresh starts after a break: building from the new running from that week, earlier weeks unchanged, races rechecked, and one per week
+- weeks stored by date: converting plans saved by number, keeping data with its real week when the start date changes, and dropping junk
+- missed weeks with no race ahead: rebuilding to the level held before, gently, then holding, including the long run and after a fresh start
 - missed weeks: holding after one short week, stepping back after two, never adding missed kilometres back, rechecking races, only judging finished weeks, and the undo
 - B races: built for in time (or flagged), no recovery week just before their taper, and the A race after them still getting its full build
 - recovery weeks counted back from each race's taper: a worked example (recovery weeks 4, 8 and 12), never more than 3 hard weeks into a taper for any race date, and never a recovery week straight after a race's recovery or at the plan's start
@@ -588,7 +608,7 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 **`test/pdf.test.js`** covers the PDFs:
 - text encoding, measuring, wrapping and truncating
 - valid file structure, with the cross-reference table checked byte by byte
-- the overall plan including races and all 52 weeks, and leaving out workout details
+- the overall plan covering 52 weeks from a chosen week, including races and leaving out workout details
 - the weekly PDF including every day, full workout instructions, races, swaps and logged mileage
 - notes appearing only when asked for
 - localised dates, with a fallback for unknown languages
@@ -613,7 +633,7 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - dot-stuffing, so message content can't end the message early
 - upgrading with STARTTLS before sending credentials, connecting with implicit TLS, and refusing untrusted certificates or servers that don't offer encryption (these use a throwaway certificate and are skipped if `openssl` isn't installed)
 
-**`test/frontend.test.js`** checks the browser files fit together, and that a Light or Dark choice is applied before the page draws: every element `app.js` looks up exists in `index.html`, and every setting in the setup panel is one the plan understands. A mismatch here would otherwise show up as a blank page.
+**`test/frontend.test.js`** checks the browser files fit together, that `app.js` starts without errors (it runs it against a stand-in page, which catches mistakes that would otherwise show a blank page), and that a Light or Dark choice is applied before the page draws: every element `app.js` looks up exists in `index.html`, and every setting in the setup panel is one the plan understands. A mismatch here would otherwise show up as a blank page.
 
 **`test/db.test.js`** covers the database layer on whichever database the tests are using: tables and built-in workouts being created, numeric ids and timestamps, case-insensitive unique emails, transactions rolling back, cascading deletes, reopening safely, and handling Neon connection strings.
 
@@ -746,7 +766,7 @@ Emailed links look like `APP_URL/#reset=<token>` and `APP_URL/#verify=<token>`. 
 | Method | Path | Query | Returns |
 | --- | --- | --- | --- |
 | `GET` | `/api/export/plan.pdf` | `locale` (optional, e.g. `es-ES`) | The overall plan as a PDF attachment |
-| `GET` | `/api/export/week/:n.pdf` | `locale`, `notes=1` to include notes | Week `n` (1 to 52) as a PDF attachment |
+| `GET` | `/api/export/week/:date.pdf` | `locale`, `notes=1` to include notes | The week containing `date` (YYYY-MM-DD) as a PDF attachment |
 
 Both return `404` with an error message if you haven't saved a plan yet.
 
@@ -803,7 +823,6 @@ Things it doesn't do yet:
 
 - **Free plans have limits.** Render's free plan sleeps after 15 minutes without visitors, and Neon's free plan has a monthly compute allowance and 1 GB of storage. A personal training planner fits comfortably; see [DEPLOYMENT.md](DEPLOYMENT.md#free-plan-limits).
 - **Last save wins.** If you edit your plan on two devices at the same time, the last save overwrites the other.
-- **Fixed plan length.** Plans are 52 weeks, starting from the plan start date.
 - **No pace targets.** Sessions describe effort, not specific paces.
 - **PDF characters.** PDFs support English and Western European languages only. See [Troubleshooting](#troubleshooting).
 - **No browser UI tests.** See [Tests](#tests).
