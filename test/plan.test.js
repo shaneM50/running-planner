@@ -1190,3 +1190,108 @@ describe('strength during a taper (UESCA’s rough guidelines)', () => {
   });
 });
 
+
+describe('missed weeks: hold or reduce, never catch up', () => {
+  const later = P.addDays(TODAY, 20 * 7); // "today" for these tests: 20 weeks in
+  const plan = (weeks, extra = {}) => P.genPlan(makeState({ settings: { baseVol: 20, longRun: 8 }, races: [race(30, { dist: 'Half marathon' })], weeks, ...extra }), { today: later });
+  const normal = plan({});
+
+  test('nothing changes if you don’t log anything', () => {
+    assert.deepEqual(plan({}).map((w) => w.vol), normal.map((w) => w.vol));
+  });
+
+  test('a small shortfall (75% or more of plan) changes nothing', () => {
+    const p = plan({ 5: { actual: Math.ceil(normal[5].vol * 0.8) } });
+    assert.deepEqual(p.map((w) => w.vol), normal.map((w) => w.vol));
+  });
+
+  test('one short week: the next week holds at your last full week instead of rising', () => {
+    const p = plan({ 5: { actual: 8 } });
+    assert.ok(p[5].short);
+    assert.ok(p[6].held);
+    assert.equal(p[6].held.reduced, false);
+    assert.equal(p[6].vol, normal[4].vol, 'repeats week 5, the last full week');
+    assert.ok(p[6].vol < normal[6].vol);
+    assert.equal(p[6].held.wouldBe, normal[6].vol);
+  });
+
+  test('missed km are never added back later', () => {
+    const p = plan({ 5: { actual: 0 } });
+    for (let i = 6; i < 26; i++) assert.ok(p[i].vol <= normal[i].vol, `week ${i}`);
+  });
+
+  test('two or more short weeks in a row: steps back to 80% of the last full week, then builds again', () => {
+    const p = plan({ 5: { actual: 0 }, 6: { actual: 4 } });
+    assert.ok(p[7].held.reduced);
+    assert.equal(p[7].held.missedWeeks, 2);
+    const nextFull = p.slice(7).find((w) => !w.cutback && ['base', 'build', 'peak'].includes(w.phase));
+    assert.equal(nextFull.vol, Math.round(normal[4].vol * 0.8));
+    assert.ok(p[12].vol > nextFull.vol, 'builds again');
+  });
+
+  test('the long run steps back too', () => {
+    const p = plan({ 5: { actual: 0 }, 6: { actual: 0 } });
+    const nextFull = p.slice(7).find((w) => !w.cutback);
+    assert.ok(nextFull.longRun <= normal[4].longRun * 0.8 + 0.5);
+  });
+
+  test('races are rechecked: lost time can make a race too soon', () => {
+    const tight = (weeks) => P.genPlan(makeState({ settings: { baseVol: 20, longRun: 8 }, races: [race(18, { dist: 'Half marathon' })], weeks }), { today: later });
+    assert.ok(!tight({}).raceTargets['r18Half marathonA'].short);
+    assert.ok(tight({ 6: { actual: 0 }, 7: { actual: 0 }, 9: { actual: 0 }, 10: { actual: 0 } }).raceTargets['r18Half marathonA'].short);
+  });
+
+  test('a week that hasn’t finished yet isn’t judged', () => {
+    const p = P.genPlan(makeState({ settings: { baseVol: 20 }, races: [race(30, { dist: 'Half marathon' })], weeks: { 5: { actual: 3 } } }), { today: P.addDays(TODAY, 5 * 7 + 3) });
+    assert.ok(!p[5].short);
+    assert.ok(!p[6].held);
+  });
+
+  test('“Keep the plan as it was” undoes the hold for that week', () => {
+    const p = plan({ 5: { actual: 8 }, 6: { keepPlan: true } });
+    assert.ok(!p[6].held);
+    assert.ok(p[6].holdSkipped);
+    assert.equal(p[6].vol, normal[6].vol);
+  });
+
+  test('a week you set by hand keeps your number', () => {
+    const p = plan({ 5: { actual: 8 }, 6: { override: 40 } });
+    assert.equal(p[6].vol, 40);
+  });
+
+  test('race weeks, tapers and recovery aren’t judged', () => {
+    const p = P.genPlan(makeState({ settings: { baseVol: 20 }, races: [race(10, { dist: '10K' })], weeks: { 9: { actual: 0 }, 10: { actual: 0 }, 11: { actual: 0 } } }), { today: later });
+    assert.ok(!p[9].short && !p[10].short && !p[11].short);
+    assert.ok(!p[12].held);
+  });
+});
+
+describe('marking a week as missed', () => {
+  const now = P.addDays(TODAY, 3 * 7); // "today": week 4 of the plan
+  const plan = (weeks) => P.genPlan(makeState({ settings: { baseVol: 20, longRun: 8 }, races: [race(30, { dist: 'Half marathon' })], weeks }), { today: now });
+  const normal = plan({});
+
+  test('a future week marked missed counts straight away: the week after holds', () => {
+    const p = plan({ 12: { missed: true, actual: 0 } });
+    assert.ok(p[12].short && p[12].short.missed);
+    assert.ok(p[13].held);
+    assert.ok(p[13].vol < normal[13].vol);
+  });
+
+  test('the current week marked missed counts too', () => {
+    const p = plan({ 3: { missed: true, actual: 0 } });
+    assert.ok(p[3].short);
+    assert.ok(p[4].held);
+  });
+
+  test('a low number typed into a week that isn’t over waits until it ends', () => {
+    const p = plan({ 12: { actual: 0 } });
+    assert.ok(!p[12].short);
+    assert.ok(p[12].shortSoFar);
+    assert.ok(!p[13].held);
+  });
+
+  test('undoing (no longer missed) puts the plan back', () => {
+    assert.deepEqual(plan({ 12: {} }).map((w) => w.vol), normal.map((w) => w.vol));
+  });
+});

@@ -65,6 +65,16 @@ const LONG_START = { 3: 0.4, 4: 0.35, 5: 0.33, 6: 0.3, 7: 0.27 };
  */
 const RECOVERY = { '5K': [0.65], '10K': [0.6], 'Half marathon': [0.5, 0.78], 'Marathon': [0.35, 0.55, 0.8] };
 /**
+ * Missed running. The guide: after missed weeks or illness, hold or reduce
+ * volume rather than catching up. A finished week logged under 75% of plan
+ * counts as short. The next training week then repeats the last week you
+ * completed in full (a hold), or after 2 or more short weeks in a row drops
+ * to 80% of it (a reduction), and builds again normally from there.
+ */
+const SHORT_WEEK = 0.75;
+const REDUCE_AFTER_MISSED = 0.8;
+
+/**
  * A recovery (easier) week keeps this share of the current level: a 30% cut,
  * the cautious end of the guide's 30–50%. All easy running, RPE 6 or below.
  */
@@ -165,7 +175,7 @@ function dayEdit(state, i, k) {
  * week's `total` also accounts for distances the runner edited and for
  * workout swaps; without it, `total` is simply the planned volume.
  */
-function genPlan(state, { exercises } = {}) {
+function genPlan(state, { exercises, today = new Date() } = {}) {
   const st = state.settings, start = monday(parse(st.start));
   const weeks = Array.from({ length: N }, (_, i) => ({ i, start: addDays(start, i * 7), phase: 'base', factor: null, races: [], cutback: false, vol: 0, auto: 0 }));
   const ok = (w) => w >= 0 && w < N;
@@ -347,12 +357,32 @@ function genPlan(state, { exercises } = {}) {
   let level = base, raceLevel = base, lastVol = base;
   const maxRise = {}; // the biggest weekly rise used on the way to each race
   let lr = st.longRun, lastLR = lr;
+  // Missed running: the last full week you completed, and any short weeks since.
+  const todayMonday = monday(today);
+  let lastGood = { vol: base, longRun: lr }, shortRun = 0, pending = null;
   for (const w of weeks) {
     let v;
     if (isTraining(w)) {
       const g = goalFor(w.i);
       const t = g && targetFor(g);
       w.lrShare = shareCap(t);
+      // After short weeks: hold at the last completed week, or reduce after 2+.
+      if (pending) {
+        const factor = pending.weeks >= 2 ? REDUCE_AFTER_MISSED : 1;
+        const holdVol = lastGood.vol * factor;
+        const info = { fromWeek: pending.week, logged: pending.logged, planned: pending.planned, missedWeeks: pending.weeks, reduced: factor < 1, missed: pending.missed };
+        if (state.weeks[w.i] && state.weeks[w.i].keepPlan) {
+          w.holdSkipped = info; // the runner chose to keep the plan this time
+        } else if (holdVol < level) {
+          info.wouldBe = Math.round(w.cutback ? level * CUTBACK : level);
+          level = holdVol;
+          lastVol = Math.min(lastVol, holdVol);
+          lr = Math.min(lr, round1(lastGood.longRun * factor));
+          lastLR = Math.min(lastLR, lr);
+          w.held = info;
+        }
+        pending = null;
+      }
       if (w.cutback) {
         v = level * CUTBACK;
         w.longRun = round1(lastLR * CUTBACK);
@@ -403,6 +433,27 @@ function genPlan(state, { exercises } = {}) {
     w.vol = (o != null && o !== '') ? +o : w.auto;
     w.total = w.vol;
     if (w.longRun != null) w.longRun = Math.min(w.longRun, round1(w.vol * (w.lrShare || shareCap(null))));
+
+    // Was this week short? A logged number is only judged once the week is
+    // over, so ticking off Monday's run doesn't count as a short week. A week
+    // marked missed counts straight away, even ahead of time: you know it's lost.
+    const wd = state.weeks[w.i] || {};
+    const finished = addDays(w.start, 7) <= todayMonday;
+    const n = wd.missed === true ? 0 : wd.actual === '' || wd.actual == null ? null : Number(wd.actual);
+    if (isTraining(w)) {
+      if (!finished && wd.missed !== true && n != null && Number.isFinite(n) && n < w.vol * SHORT_WEEK) w.shortSoFar = true;
+      if ((finished || wd.missed === true) && n != null && Number.isFinite(n) && n < w.vol * SHORT_WEEK) {
+        shortRun++;
+        w.short = { logged: n, planned: w.vol, missed: wd.missed === true };
+        pending = { week: w.i, logged: n, planned: w.vol, weeks: shortRun, missed: wd.missed === true };
+      } else {
+        shortRun = 0;
+        if (!w.cutback) lastGood = { vol: w.vol, longRun: w.longRun != null ? w.longRun : lastGood.longRun };
+      }
+    } else {
+      // Tapers, races and recovery reset things anyway.
+      shortRun = 0; pending = null;
+    }
   }
 
   // 4. Can each A and B race's targets be reached safely? If not, say so:
@@ -629,6 +680,6 @@ return {
   DAY, N, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
   iso, parse, addDays, monday, r1, uid, mod7,
   defaults, normalize, genPlan, nextGoal, sessions, describeWeek, dayDistance, strengthDay, STRENGTH_PHASES, TRAINING_PHASES, CUTBACK,
-  TARGETS, THREE_DAY_FACTOR, GENTLE_STEP, uescaMaxIncrease, LONG_SHARE, BUILD_EX, ALL_EASY_WEEKS, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
+  TARGETS, THREE_DAY_FACTOR, GENTLE_STEP, SHORT_WEEK, REDUCE_AFTER_MISSED, uescaMaxIncrease, LONG_SHARE, BUILD_EX, ALL_EASY_WEEKS, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
 };
 });

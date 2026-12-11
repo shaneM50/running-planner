@@ -136,6 +136,13 @@ To change it for a week, remove it with **×** and, if you want it on a differen
 
 **Change the distance of a run.** Click or tap any run's distance and type a new one. Only that run changes; the other days keep their suggested distances, and the week's total (and its bar in the chart) updates to match. Changed distances are highlighted, with a ↺ button to go back to the suggestion, and **Use suggested distances** resets the whole week. If you later change the week's planned mileage, only the runs you haven't changed are adjusted. Rest days, race days and cross-training don't have a distance to change.
 
+**Missed a week?** Log what you actually ran, or use **I missed this week** to record 0. Once that week is over, if you ran under 75% of the plan, the plan holds back instead of catching up, following the guide:
+- **After one short week,** the next week repeats your last full week instead of rising.
+- **After two or more short weeks in a row,** it steps back to about 80% of your last full week, then builds again.
+- **The long run steps back the same way,** and the missed kilometres are never added back later.
+
+**I missed this week** counts straight away, even for this week or one ahead (say, a planned holiday), so the following week adjusts immediately; **Undo** takes it back. A number you type is only judged once the week is over, so logging a week in progress doesn't trigger anything early. The week explains what happened. **Keep the plan as it was** undoes it for that week, and **Hold this week instead** puts it back. Your races are rechecked too: if the lost time means a race can't be reached safely, its card says so. Only weeks you log or mark as missed are judged.
+
 Tick the box next to a day when you've done it. Ticking days fills in **Actually ran** for you by adding up the ticked sessions. If you type your own total instead, ticking stops changing it.
 
 Use the arrow buttons at the top of the panel to step between weeks.
@@ -268,6 +275,7 @@ Volume comes back before intensity: the first recovery week is all easy running,
   | Over 81 km | 7% |
 
   If a race date needs rises above 10%, the plan uses them, up to that ceiling, and the race's note says so, suggesting a later race for gentler increases.
+- After missed running, the plan holds or reduces volume instead of catching up: see "Missed a week?" in [Using the app](#using-the-app).
 - If the target can't be reached within those limits, the plan doesn't push harder. The race's note says what it can reach and suggests a later or shorter race. With no A race ahead, volume holds steady.
 - A recovery week follows every three build weeks (every two if you run under 16 km a week), at 30% less volume, all easy. Volume then returns to about where it was.
 - Before a race, recovery weeks are counted back from its taper, as the guide does: 3 full weeks into the taper, a recovery week, 3 full weeks, and so on. So the run-in to any A or B race is never more than 3 hard weeks. If that pattern would put a recovery week at the very start of a block (straight after the plan's first weeks or a race's recovery), it's dropped or moved a week later, so a block can open with up to 4 full weeks. With no race ahead, recovery weeks are counted forward.
@@ -558,6 +566,7 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - phases around A, B and C races, including races early in the year and races close together
 - the coaching guide: peak volume and long run by race distance, holding volume for runners already above a target, never rising more than UESCA's maximum for the current volume, rising only as much as needed and flagging steep builds, flagging races too soon to build for, recovery weeks every fourth week (third for newer runners), and the long run's growth, timing and share of the week
 - one quality session a week at most, none in the first four weeks, and intervals or tempo by distance
+- missed weeks: holding after one short week, stepping back after two, never adding missed kilometres back, rechecking races, only judging finished weeks, and the undo
 - B races: built for in time (or flagged), no recovery week just before their taper, and the A race after them still getting its full build
 - recovery weeks counted back from each race's taper: the guide's worked example, never more than 3 hard weeks into a taper for any race date, and never a recovery week straight after a race's recovery or at the plan's start
 - taper, race week and recovery volumes, in kilometres and miles

@@ -329,3 +329,7 @@ label.check.easier input{width:16px;height:16px}
 .racenote strong{color:var(--ink)}
 .racenote.warn,.help.warn{color:var(--ink);background:color-mix(in srgb, var(--peak) 18%, transparent);border-left:3px solid var(--peak);padding:8px 10px;border-radius:6px}
 .help:empty{display:none}
+
+/* ---------- missed running ---------- */
+.holdnote{margin:12px 0 0;padding:10px 12px;border-radius:6px;font-size:.92rem;background:color-mix(in srgb, var(--build) 14%, transparent);border-left:3px solid var(--build)}
+.holdnote strong{white-space:nowrap}

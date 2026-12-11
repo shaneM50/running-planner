@@ -113,6 +113,35 @@ function ovNote(w, d) {
     : 'Suggested from your setup';
 }
 
+/**
+ * Missed running: on a short week, what happens next; on the week after,
+ * why it holds (or steps back) instead of catching up, with an undo.
+ */
+function missedNote(w) {
+  const u = U();
+  if (w.held) {
+    const h = w.held;
+    const why = h.reduced
+      ? `You’ve logged well under plan for ${h.missedWeeks} weeks in a row, so this week steps back to about 80% of your last full week`
+      : h.missed
+        ? 'You marked last week as missed, so this week holds at the level of your last full week rather than rising'
+        : `Last week you logged ${h.logged} of ${h.planned} ${u}, so this week holds at the level of your last full week rather than rising`;
+    return `<p class="holdnote">${why}: <strong>${w.vol} ${u}</strong> instead of ${h.wouldBe} ${u}, then it builds again from there. Catching up on missed running raises injury risk. <button class="link" id="keepPlan">Keep the plan as it was</button></p>`;
+  }
+  if (w.holdSkipped) {
+    return `<p class="holdnote">You chose to keep the plan after last week’s missed running. <button class="link" id="useHold">Hold this week instead</button></p>`;
+  }
+  if (w.short) {
+    return w.short.missed
+      ? `<p class="holdnote">You’ve marked this week as missed, so next week holds rather than catching up. Don’t try to make up the difference.</p>`
+      : `<p class="holdnote">You logged ${w.short.logged} of ${w.short.planned} ${u} this week. Next week holds rather than catching up, so don’t try to make up the difference.</p>`;
+  }
+  if (w.shortSoFar) {
+    return `<p class="holdnote">This week isn’t over yet. If you’re still under 75% of the plan when it ends, the plan holds next week rather than catching up. If you already know you’ll miss it, use <strong>I missed this week</strong>.</p>`;
+  }
+  return '';
+}
+
 /** The phase control: a menu for normal weeks, a fixed label for race weeks. */
 function phasePicker(w) {
   const canEase = P.TRAINING_PHASES.includes(w.phase); // base, build and peak weeks
@@ -163,10 +192,12 @@ function renderWeek() {
       </div>
     </div>
     <p class="wkdesc">${racesTxt ? racesTxt + '. ' : ''}${esc(P.describeWeek(w))}${w.cutback ? ' Volume drops this week so the hard weeks around it pay off.' : ''}</p>
+    ${missedNote(w)}
     <div class="volrow">
       <label class="f">Planned (${U()})<input class="w-num" type="number" min="0" max="400" step="1" id="ov" value="${o ? esc(d.override) : ''}" placeholder="${w.auto}"></label>
       <label class="f">Actually ran (${U()})<input class="w-num" type="number" min="0" max="400" step="0.5" id="act" value="${d.actual != null ? esc(d.actual) : ''}" placeholder="—"></label>
       <span class="small muted" id="ovnote">${ovNote(w, d)}</span>
+      ${d.missed ? '<span class="small muted">Marked as missed. <button type="button" class="link" id="unmissBtn">Undo</button></span>' : '<button type="button" class="link" id="missedBtn">I missed this week</button>'}
     </div>
     <ul class="days" id="days"></ul>
     <p class="totalnote small" id="totalNote" role="status"></p>
@@ -938,6 +969,18 @@ $('#week').addEventListener('click', (e) => {
     refresh({ days: true }); save(); return;
   }
   if (e.target.id === 'resetEasier') { delete wkData(selected).easier; refresh({ week: true }); save(); return; }
+  if (e.target.id === 'keepPlan') { wkData(selected).keepPlan = true; refresh({ week: true }); save(); return; }
+  if (e.target.id === 'useHold') { delete wkData(selected).keepPlan; refresh({ week: true }); save(); return; }
+  if (e.target.id === 'missedBtn') {
+    const d = wkData(selected);
+    d.missed = true; d.actual = 0; delete d.autoActual;
+    refresh({ week: true }); save(); return;
+  }
+  if (e.target.id === 'unmissBtn') {
+    const d = wkData(selected);
+    delete d.missed; delete d.actual; delete d.autoActual;
+    refresh({ week: true }); save(); return;
+  }
   const ex = e.target.closest('[data-day]');
   if (ex) { const k = +ex.dataset.day; showExercise(sessions(PLAN[selected])[k].slug, { week: selected, day: k }); }
 });
@@ -950,6 +993,7 @@ $('#week').addEventListener('input', (e) => {
     save();
   } else if (el.id === 'act') {
     delete d.autoActual;
+    if (d.missed) { delete d.missed; const note = document.querySelector('#unmissBtn'); if (note) note.parentElement.outerHTML = '<button type="button" class="link" id="missedBtn">I missed this week</button>'; }
     if (el.value === '') delete d.actual; else d.actual = Math.max(0, +el.value);
     refresh(); save();
   } else if (el.id === 'notes') { d.notes = el.value; save(); }
