@@ -180,6 +180,19 @@
       </form>
     </section>
 
+    <section class="panel">
+      <h2>Your data</h2>
+      <p class="help">Download everything you’ve put in the app as a file: your settings, races, plan, notes, logged runs and custom workouts. Keep it as a backup, or import it again later, for example into a new account.</p>
+      <div class="stack">
+        <div class="row"><button type="button" id="exportData">Download my data</button></div>
+        <label class="f">Import from a file<input type="file" id="importFile" accept="application/json,.json"></label>
+        <p class="hint">Importing replaces your current plan with the one in the file, and adds its custom workouts.</p>
+        <div class="row" id="importRow" hidden><button type="button" class="primary" id="importBtn">Import</button><button type="button" class="link" id="importCancel">Cancel</button></div>
+        <p class="ok" id="dataOk" role="status"></p>
+        <p class="error" id="dataError" role="alert"></p>
+      </div>
+    </section>
+
     <section class="panel dangerzone">
       <h2>Delete account</h2>
       <p class="help">Permanently deletes your account and everything in it: your training plan, notes and custom workouts. This can’t be undone, so export any PDFs you want to keep first.</p>

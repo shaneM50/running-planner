@@ -218,6 +218,6 @@ module.exports = [
     purpose: 'Stronger muscles and tendons make you more resilient and economical.',
     steps: ['Warm up 5 minutes.', 'For example, 3 rounds of: 10 squats, 10 lunges per leg, 15 single-leg calf raises per leg, 30 second plank, 10 glute bridges.', 'Rest 1 minute between rounds.'],
     effort: 'Challenging but with good form throughout.',
-    tips: ['Do strength on your quality session day, after the run (a few hours later if you can), so easy days stay easy.', 'Avoid the day before a quality session or the long run.', 'Keep it light in taper weeks.', 'Add weight gradually as it gets easier.']
+    tips: ['Do it whenever suits you: on your quality session day keeps easy days easy, on an easy run day suits some people better, and with 3 or fewer run days it can have a day of its own.', 'On a day you also run, do strength later in the day, at least 6 hours after the run.', 'Avoid the day before a quality session or the long run.', 'Keep it light in taper weeks.', 'Add weight gradually as it gets easier.']
   }
 ];

@@ -797,6 +797,58 @@ $('#pwForm').addEventListener('submit', async (e) => {
   }
 });
 
+/* ---------- your data ---------- */
+$('#exportData').addEventListener('click', async () => {
+  const ok = $('#dataOk'), err = $('#dataError');
+  ok.textContent = ''; err.textContent = '';
+  try {
+    await saveNow(); // include the latest changes
+    const res = await fetch('/api/account/export', { credentials: 'same-origin' });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Request failed (' + res.status + ')');
+    const blob = await res.blob();
+    const name = (/filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '') || [])[1] || 'running-planner-data.json';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+    ok.textContent = 'Downloaded ' + name + '. Keep it somewhere safe: it includes your email address and training notes.';
+  } catch (e) { err.textContent = 'Couldn’t download your data: ' + e.message; }
+});
+
+let importData = null;
+$('#importFile').addEventListener('change', async (e) => {
+  const ok = $('#dataOk'), err = $('#dataError'), f = e.target.files[0];
+  ok.textContent = ''; err.textContent = ''; importData = null; $('#importRow').hidden = true;
+  if (!f) return;
+  try {
+    importData = JSON.parse(await f.text());
+    if (!importData || importData.format !== 'running-planner-export') throw new Error('that file isn’t a Running planner data download');
+    const races = importData.plan && Array.isArray(importData.plan.races) ? importData.plan.races.length : 0;
+    const workouts = Array.isArray(importData.customWorkouts) ? importData.customWorkouts.length : 0;
+    ok.textContent = `Ready to import ${f.name}: a plan with ${races} race${races === 1 ? '' : 's'} and ${workouts} custom workout${workouts === 1 ? '' : 's'}. This replaces your current plan.`;
+    $('#importRow').hidden = false;
+  } catch (e2) { importData = null; err.textContent = 'Couldn’t read that file: ' + e2.message; }
+});
+$('#importCancel').addEventListener('click', () => { importData = null; $('#importFile').value = ''; $('#importRow').hidden = true; $('#dataOk').textContent = ''; });
+$('#importBtn').addEventListener('click', async () => {
+  if (!importData) return;
+  const ok = $('#dataOk'), err = $('#dataError'), btn = $('#importBtn');
+  btn.disabled = true; err.textContent = '';
+  try {
+    clearTimeout(saveT); // a pending save mustn't overwrite the imported plan
+    const r = await api('/api/account/import', { method: 'POST', body: importData });
+    const [, plan] = await Promise.all([loadExercises(), api('/api/plan')]);
+    state = normalize(plan.data);
+    selected = clampToday();
+    renderPlan();
+    ok.textContent = `Imported${r.plan ? ' your plan' : ''}${r.workoutsAdded ? `${r.plan ? ' and' : ''} ${r.workoutsAdded} custom workout${r.workoutsAdded === 1 ? '' : 's'}` : ''}.`;
+    importData = null; $('#importFile').value = ''; $('#importRow').hidden = true;
+  } catch (e2) {
+    if (e2.status === 401) return signedOut();
+    err.textContent = 'Couldn’t import that file: ' + e2.message;
+  } finally { btn.disabled = false; }
+});
+
 // Two steps: the first click asks for confirmation, the second deletes.
 $('#deleteForm').addEventListener('submit', async (e) => {
   e.preventDefault();

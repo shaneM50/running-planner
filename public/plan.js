@@ -562,14 +562,23 @@ function strengthDay(wk, days, state) {
   }
   const L = state.settings.longDay;
   const isEasy = (k) => ['easy-run', 'strides', 'hill-sprints', 'recovery-run'].includes(days[k].slug);
-  // Best: after an easy run early in the week, away from the long run and
-  // not the day before a workout or the long run, so hard days stay fresh.
+  // A sensible default the runner can move: never the day before a quality
+  // session or the long run, so they go into those fresh.
   const order = [2, 3, 4, 1, 5].map((o) => mod7(L + o)); // counting on from the long run
   const dayBefore = (k) => days[mod7(k + 1)];
   const restBeforeHard = (k) => dayBefore(k).slug === 'rest' || !['workout', 'long'].includes(catOf(dayBefore(k).slug));
+  const isQuality = (k) => catOf(days[k].slug) === 'workout';
+  // With 3 run days there's room for strength on a day of its own: a rest
+  // day, preferably later in the week (Friday, with a Sunday long run).
+  if (state.settings.days <= 3) {
+    for (const k of [5, 3, 1, 2, 4].map((o) => mod7(L + o))) if (days[k].slug === 'rest' && !(days[k].extras || []).length && restBeforeHard(k)) return k;
+  }
+  // Otherwise with the quality session (strength on a hard day keeps easy days easy)...
+  for (const k of order) if (isQuality(k) && restBeforeHard(k)) return k;
+  // Weeks without a quality session (the first weeks, recovery weeks, after a
+  // race): an easy day that isn't the day before the long run.
   for (const k of order) if (isEasy(k) && restBeforeHard(k)) return k;
-  // Otherwise pair it with a workout: strength on a hard day keeps easy days easy.
-  for (const k of order) if (catOf(days[k].slug) === 'workout' && restBeforeHard(k)) return k;
+  for (const k of order) if (isQuality(k)) return k;
   for (const k of order) if (isEasy(k)) return k;
   for (const k of order) if (days[k].slug === 'rest') return k;
   return null;

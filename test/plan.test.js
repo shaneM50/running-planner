@@ -1092,3 +1092,43 @@ describe('B races: run to finish, but still built for', () => {
     assert.deepEqual(plan.raceTargets, {});
   });
 });
+
+describe('strength placement: hard days hard, easy days easy', () => {
+  const strengthOn = (state, plan, i) => daysOf(state, plan, i).findIndex((d) => d.extras.some((e) => e.slug === 'strength'));
+
+  test('with 4 or more run days, goes on the quality session day when the week has one', () => {
+    for (let days = 4; days <= 7; days++) {
+      const state = makeState({ settings: { days }, races: [race(30)] });
+      const plan = P.genPlan(state);
+      for (const w of plan.filter((x) => ['build', 'peak'].includes(x.phase) && !x.cutback && x.i >= 4)) {
+        const d = daysOf(state, plan, w.i);
+        const q = d.findIndex((x) => EX[x.slug].category === 'workout');
+        if (q >= 0) assert.equal(strengthOn(state, plan, w.i), q, `days ${days} week ${w.i}`);
+      }
+    }
+  });
+
+  test('with 3 run days, gets a day of its own: a rest day that isn’t before a quality session or the long run', () => {
+    for (let L = 0; L < 7; L++) {
+      const state = makeState({ settings: { days: 3, longDay: L }, races: [race(30)] });
+      const plan = P.genPlan(state);
+      for (const w of plan.filter((x) => x.phase !== 'race')) {
+        const d = daysOf(state, plan, w.i);
+        const k = strengthOn(state, plan, w.i);
+        assert.equal(d[k].slug, 'rest', `long ${L} week ${w.i}`);
+        assert.ok(!['workout', 'long'].includes(EX[d[P.mod7(k + 1)].slug].category), `long ${L} week ${w.i}: day before a hard session`);
+      }
+    }
+    const fri = makeState({ settings: { days: 3, longDay: 6 }, races: [race(30)] });
+    assert.equal(strengthOn(fri, P.genPlan(fri), 10), 4, 'Friday, with a Sunday long run');
+  });
+
+  test('in weeks without one, an easy day that isn’t the day before the long run', () => {
+    const state = makeState({ races: [race(30)] });
+    const plan = P.genPlan(state);
+    const k = strengthOn(state, plan, 0); // first weeks are all easy
+    const d = daysOf(state, plan, 0);
+    assert.ok(['easy', 'recovery'].includes(EX[d[k].slug].category));
+    assert.notEqual(k, P.mod7(state.settings.longDay - 1));
+  });
+});

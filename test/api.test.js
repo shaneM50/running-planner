@@ -575,3 +575,165 @@ describe('deleting your account', () => {
     assert.equal(n, SEED.length);
   });
 });
+
+describe('downloading and importing your data', () => {
+  async function userWithStuff() {
+    const c = await signedIn(srv.base);
+    const { slug } = (await c.post('/api/exercises', newWorkout({ name: 'Track 400s' }))).json.exercise;
+    const data = {
+      settings: { start: '2026-12-07', units: 'km', baseVol: 25, longRun: 9, days: 4, longDay: 6 },
+      races: [{ id: 'r', name: 'Ibiza', date: '2027-04-10', dist: 'Half marathon', priority: 'A' }],
+      weeks: { 3: { notes: 'felt strong', swaps: { 1: slug }, extras: { 2: [{ slug }, { slug: 'strength' }] }, actual: 22 } },
+    };
+    await c.put('/api/plan', { data });
+    return Object.assign(c, { slug, data });
+  }
+  async function download(c) {
+    const res = await fetch(srv.base + '/api/account/export', { headers: { cookie: c.cookie } });
+    return { res, text: await res.text() };
+  }
+
+  test('downloads everything as a JSON file, without secrets', async () => {
+    const c = await userWithStuff();
+    const { res, text } = await download(c);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /attachment; filename="running-planner-data-\d{4}-\d{2}-\d{2}\.json"/);
+    const file = JSON.parse(text);
+    assert.equal(file.format, 'running-planner-export');
+    assert.equal(file.account.email, c.user.email);
+    assert.deepEqual(file.plan, c.data);
+    assert.deepEqual(file.customWorkouts.map((w) => [w.slug, w.name]), [[c.slug, 'Track 400s']]);
+    for (const secret of ['pass_hash', 'salt', 'token', 'session']) assert.ok(!text.includes(secret), secret);
+    const row = await srv.db.get('SELECT pass_hash FROM users WHERE id = ?', [c.user.id]);
+    assert.ok(!text.includes(row.pass_hash));
+  });
+
+  test('needs a session', async () => {
+    assert.equal((await client(srv.base).get('/api/account/export')).status, 401);
+    assert.equal((await client(srv.base).post('/api/account/import', {})).status, 401);
+  });
+
+  test('imports into a new account: plan restored, workouts recreated and the plan pointed at them', async () => {
+    const a = await userWithStuff();
+    const file = JSON.parse((await download(a)).text);
+    const b = await signedIn(srv.base);
+    const r = await b.post('/api/account/import', file);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, { plan: true, workoutsAdded: 1, workoutsMatched: 0 });
+    const mine = (await b.get('/api/exercises')).json.exercises.filter((e) => e.custom);
+    assert.equal(mine.length, 1);
+    assert.notEqual(mine[0].slug, a.slug, 'a copy of its own, not the other account’s');
+    const plan = (await b.get('/api/plan')).json.data;
+    assert.equal(plan.weeks[3].swaps[1], mine[0].slug);
+    assert.deepEqual(plan.weeks[3].extras[2].map((x) => x.slug), [mine[0].slug, 'strength']);
+    assert.equal(plan.weeks[3].notes, 'felt strong');
+  });
+
+  test('importing the same file again doesn’t duplicate workouts', async () => {
+    const a = await userWithStuff();
+    const file = JSON.parse((await download(a)).text);
+    const r = await a.post('/api/account/import', file);
+    assert.deepEqual(r.json, { plan: true, workoutsAdded: 0, workoutsMatched: 1 });
+    assert.equal((await a.get('/api/exercises')).json.exercises.filter((e) => e.custom).length, 1);
+  });
+
+  test('a file with no plan keeps the current plan', async () => {
+    const a = await userWithStuff();
+    const r = await a.post('/api/account/import', { format: 'running-planner-export', version: 1, plan: null, customWorkouts: [] });
+    assert.equal(r.json.plan, false);
+    assert.equal((await a.get('/api/plan')).json.data.weeks[3].notes, 'felt strong');
+  });
+
+  test('rejects files that aren’t downloads from this app, or are damaged', async () => {
+    const c = await signedIn(srv.base);
+    for (const [body, msg] of [
+      [{ hello: 'world' }, /isn’t a Running planner/],
+      [{ format: 'running-planner-export', version: 2 }, /newer version/],
+      [{ format: 'running-planner-export', version: 1, plan: [] }, /damaged/],
+      [{ format: 'running-planner-export', version: 1, customWorkouts: 'x' }, /damaged/],
+      [{ format: 'running-planner-export', version: 1, customWorkouts: [{ name: '', category: 'workout' }] }, /Workout 1.*Name is required/],
+      [{ format: 'running-planner-export', version: 1, customWorkouts: [{ name: 'X', category: 'nap' }] }, /Unknown category/],
+    ]) {
+      const r = await c.post('/api/account/import', body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.match(r.json.error, msg);
+    }
+  });
+});
+
+describe('per-account limit on wrong passwords', () => {
+  const login = (c, email, password, headers) => c.post('/api/login', { email, password }, { headers });
+
+  test('after too many wrong passwords, even the right one is refused for a while', async () => {
+    const s = await startServer({ accountLimit: 3 });
+    try {
+      const u = await signedIn(s.base);
+      const c = client(s.base);
+      for (let i = 0; i < 3; i++) assert.equal((await login(c, u.user.email, 'wrong password')).status, 401);
+      const r = await login(c, u.user.email, 'correct horse');
+      assert.equal(r.status, 429);
+      assert.match(r.json.error, /Forgot your password/);
+    } finally { await s.close(); }
+  });
+
+  test('changing the address the attempts come from doesn’t help', async () => {
+    const s = await startServer({ accountLimit: 3 });
+    try {
+      const u = await signedIn(s.base);
+      const c = client(s.base);
+      for (let i = 0; i < 3; i++) await login(c, u.user.email, 'wrong password', { 'x-forwarded-for': `10.0.0.${i}` });
+      assert.equal((await login(c, u.user.email.toUpperCase(), 'wrong password', { 'x-forwarded-for': '10.9.9.9' })).status, 429, 'any letter case, any address');
+    } finally { await s.close(); }
+  });
+
+  test('other accounts aren’t affected', async () => {
+    const s = await startServer({ accountLimit: 3 });
+    try {
+      const a = await signedIn(s.base), b = await signedIn(s.base);
+      for (let i = 0; i < 3; i++) await login(client(s.base), a.user.email, 'wrong password');
+      assert.equal((await login(client(s.base), b.user.email, 'correct horse')).status, 200);
+    } finally { await s.close(); }
+  });
+
+  test('unknown emails are limited the same way, so it doesn’t reveal who has an account', async () => {
+    const s = await startServer({ accountLimit: 3 });
+    try {
+      for (let i = 0; i < 3; i++) await login(client(s.base), 'nobody@example.com', 'x');
+      assert.equal((await login(client(s.base), 'nobody@example.com', 'x')).status, 429);
+    } finally { await s.close(); }
+  });
+
+  test('a correct password before the limit clears the count', async () => {
+    const s = await startServer({ accountLimit: 3 });
+    try {
+      const u = await signedIn(s.base);
+      for (let i = 0; i < 2; i++) await login(client(s.base), u.user.email, 'wrong password');
+      assert.equal((await login(client(s.base), u.user.email, 'correct horse')).status, 200);
+      for (let i = 0; i < 2; i++) assert.equal((await login(client(s.base), u.user.email, 'wrong password')).status, 401);
+    } finally { await s.close(); }
+  });
+
+  test('resetting the password by email lifts a lock-out', async () => {
+    const s = await startServer({ accountLimit: 3 });
+    try {
+      const u = await signedIn(s.base);
+      for (let i = 0; i < 3; i++) await login(client(s.base), u.user.email, 'wrong password');
+      assert.equal((await client(s.base).post('/api/password/forgot', { email: u.user.email })).status, 200, 'forgot password still works');
+      const mail = await s.lastMailTo(u.user.email);
+      const token = /#reset=([0-9a-f]{64})/.exec(mail.text)[1];
+      assert.equal((await client(s.base).post('/api/password/reset', { token, password: 'brand new pass' })).status, 200);
+      assert.equal((await login(client(s.base), u.user.email, 'brand new pass')).status, 200);
+    } finally { await s.close(); }
+  });
+
+  test('the password checks on the Account page are limited too', async () => {
+    const s = await startServer({ accountLimit: 2 });
+    try {
+      const u = await signedIn(s.base);
+      for (let i = 0; i < 2; i++) assert.equal((await u.post('/api/password/change', { current: 'nope', password: 'long enough now' })).status, 400);
+      assert.equal((await u.post('/api/password/change', { current: 'correct horse', password: 'long enough now' })).status, 429);
+      assert.equal((await u.request('DELETE', '/api/account', { body: { password: 'correct horse' } })).status, 429, 'deleting the account is blocked too');
+      assert.equal((await u.get('/api/plan')).status, 200, 'still signed in');
+    } finally { await s.close(); }
+  });
+});

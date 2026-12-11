@@ -374,6 +374,8 @@ pg_dump 'postgresql://...your connection string...' > planner-backup-$(date +%F)
 
 Keep the file somewhere safe; it contains everyone's data, including email addresses. Doing this every so often means you never depend on a single service.
 
+**Download my data**, on the app's Account page, saves your plan, notes, logged runs and custom workouts as a file, with no tools needed. You can import it back into the same account, or a new one, from the same page. It's a quick backup to take every so often.
+
 **PDF exports** are a simple extra safety net for your own training: export the overall plan and any weeks you care about.
 
 ---

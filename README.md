@@ -113,7 +113,12 @@ The week panel shows:
 
 **Several workouts on a day.** Each day lists its workouts. The first is the one the plan chose (or one you swapped in). Under it, **+ Add workout** opens your workout library: search or browse, and pick one to add to that day. Runs you add get their own distance box, and their distance counts toward the week's total and its bar in the chart. Other workouts, like strength or cross-training, have no distance. Remove an added workout with its **×**. Ticking a day marks all of its workouts done, and fills in **Actually ran** with the day's total distance.
 
-**Strength training.** Every week except race week includes one strength session ("Strength for runners": squats, lunges, calf raises, core), listed on a day alongside a run. Click it for the full routine. It goes on an easy-run day early in the week, away from the long run and never the day before a workout or the long run. If no easy day fits, it's paired with a workout, since strength on a hard day keeps easy days easy. Race week doesn't have one, so your legs are fresh; add one yourself if you want it.
+**Strength training.** Every week except race week includes one strength session ("Strength for runners": squats, lunges, calf raises, core), listed on a day alongside a run. Click it for the full routine. Where it goes by default:
+- **3 run days:** it gets a day of its own, a rest day that isn't the day before the quality session or the long run. With a Sunday long run, that's Friday.
+- **4 or more run days:** it goes on the quality session day, which keeps easy days easy.
+- **Weeks without a quality session** (the first four weeks, recovery weeks and after a race): an easy day that isn't the day before the long run.
+
+On a day you also run, do strength later in the day, at least 6 hours after the run. It's never placed the day before a quality session or the long run. These are only defaults: some people prefer strength after an easy run, so move it wherever suits you. Race week doesn't have one, so your legs are fresh; add one yourself if you want it.
 
 To change it for a week, remove it with **×** and, if you want it on a different day, add Strength for runners to that day with **+ Add workout**. Adding strength to any day yourself replaces the automatic one for that week.
 
@@ -176,6 +181,8 @@ Everything works the same on a phone:
 The **Account** tab shows the email you're signed in with and whether it's confirmed, and lets you:
 
 - **Change your email address.** We send a link to the new address. Until you click it, you keep signing in with your current address, so a typo can't lock you out. Once confirmed, you sign in with the new address and the old one gets an email saying it was changed. **Cancel the change** stops a change that's waiting.
+- **Download your data.** **Download my data** saves everything you've put in the app as a JSON file: settings, races, plan, notes, logged runs and custom workouts. Keep it as a backup.
+- **Import from a file.** Choose a file you downloaded, check the summary, and click **Import**. It replaces your current plan and adds the file's custom workouts. Workouts you already have aren't duplicated, and days in the plan that used them are updated to match. It works in a new account too.
 - **Delete your account.** Enter your password and confirm. This permanently removes your account, plan, notes and custom workouts, and signs you out everywhere. Export any PDFs you want to keep first. Afterwards, the same email address can sign up again from scratch.
 - **Change your password.** Enter your current password and the new one twice. Your other devices are signed out, and you get an email saying the password was changed.
 
@@ -341,6 +348,7 @@ Browser                                  Server (Node.js)
 - Cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` when served over HTTPS.
 - The API accepts only JSON bodies. Combined with `SameSite` cookies, this blocks cross-site form attacks (CSRF).
 - Sign-in and sign-up are rate limited to 20 attempts per IP address per 15 minutes.
+- Each account also allows at most 20 wrong passwords per 15 minutes, wherever the attempts come from, so changing address doesn't help someone guessing passwords. It works the same on any host, with no settings. Unknown emails are limited the same way, so the limit doesn't reveal which accounts exist. A correct password clears the count. Someone who knows your email could deliberately lock you out for 15 minutes, but "Forgot your password?" isn't affected, and resetting your password lifts the lock straight away. The same limit covers the password checks for changing your password and deleting your account.
 - All input is validated and length-limited on the server. All user content is escaped before it's displayed.
 - Pages are sent with a strict Content Security Policy, `X-Frame-Options: DENY` and `nosniff` headers.
 - Static file serving is locked to the `public/` folder.
@@ -551,7 +559,7 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - rest days on both sides of the long run for 3–5 run days, for every long-run day, with a shakeout the day before a race
 - several workouts per day: added workouts, added runs counting toward the week, and nonsense being ignored
 - choosing an easier week, or turning an automatic one into a normal week
-- the weekly strength session: one every week except race week, never on or the day before the long run for any setup, and moving, skipping or switching it off
+- the weekly strength session: one every week except race week, a day of its own with 3 run days, otherwise on the quality session day when there is one, never on or the day before the long run for any setup, and moving, skipping or switching it off
 - choosing a phase for a week, including race weeks staying fixed
 - changing a run's distance: only that run changing, totals updating, and rest or race days staying fixed
 - that every workout the planner uses exists in the library
@@ -599,6 +607,8 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - closing sign-ups, rate limiting and cookie settings
 - security headers and blocking attempts to read files outside `public/`
 - database restarts
+- the per-account limit on wrong passwords: refusing even the right password once reached, not helped by changing address or letter case, leaving other accounts alone, treating unknown emails the same, cleared by a correct password or a reset, and covering password changes and account deletion
+- downloading and importing data: everything included except secrets, importing into a new account with workouts recreated and the plan pointed at them, no duplicates on re-import, and damaged files rejected
 - deleting an account: password required, all of its data removed, other accounts untouched, and the email free to sign up again
 - PDF downloads: sign-in required, saving first, file names, week numbers, notes, and other users' workouts never appearing in your PDF
 
@@ -689,6 +699,8 @@ A `user` looks like `{ id, email, emailVerified, pendingEmail }`. `email` is the
 | `POST` | `/api/password/reset/check` | `{ token }` | `{ valid }` (no sign-in needed) |
 | `POST` | `/api/password/reset` | `{ token, password }` | `{ user }` and a session cookie (no sign-in needed) |
 | `POST` | `/api/password/change` | `{ current, password }` | `{ ok: true }` |
+| `GET` | `/api/account/export` | none | Your data as a JSON file attachment |
+| `POST` | `/api/account/import` | a downloaded file | `{ plan, workoutsAdded, workoutsMatched }`; replaces the plan and adds the workouts |
 | `DELETE` | `/api/account` | `{ password }` | `{ ok: true }`; deletes the account and all its data, and clears the cookie |
 | `POST` | `/api/email` | `{ email }`: start changing to a new address (send the current one to cancel) | `{ user }` |
 | `POST` | `/api/email/resend` | `{}` | `{ ok: true, email }`: resends the confirmation link |

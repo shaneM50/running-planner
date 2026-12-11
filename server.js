@@ -126,6 +126,7 @@ async function createApp({
   allowSignup = true,
   cookieSecure,          // true | false | undefined (auto-detect HTTPS)
   loginLimit = 20,       // sign-in attempts per IP per 15 minutes
+  accountLimit = 20,     // wrong passwords per account per 15 minutes, from anywhere
   appUrl = 'http://localhost:3000', // public address used in email links
   mailer = createMailer({ transport: 'console' }),
   resetMinutes = 60,     // how long a password reset link works
@@ -217,9 +218,32 @@ async function createApp({
     if (!a || a.reset < now) { attempts.set(ip, { count: 1, reset: now + 15 * 60e3 }); return; }
     if (++a.count > loginLimit) throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
   }
+  /*
+   * Wrong passwords per account: works the same on any host, whatever
+   * address the attempts come from. Unknown emails are counted too, so the
+   * limit doesn't reveal which accounts exist. A correct password or a
+   * password reset by email clears the count, so a deliberate lock-out
+   * can always be undone with "Forgot your password?".
+   */
+  const failures = new Map(); // key -> { count, reset }
+  const tooManyWrong = () => new HttpError(429, 'Too many wrong passwords for this account. Try again in 15 minutes, or use “Forgot your password?” to reset it.');
+  function checkAccount(key) {
+    const f = failures.get(key);
+    if (f && f.reset > Date.now() && f.count >= accountLimit) throw tooManyWrong();
+  }
+  function wrongPassword(key) {
+    const now = Date.now();
+    const f = failures.get(key);
+    if (!f || f.reset < now) failures.set(key, { count: 1, reset: now + 15 * 60e3 });
+    else f.count++;
+  }
+  const loginKey = (email) => 'login:' + String(email || '').trim().toLowerCase();
+  const accountKey = (id) => 'account:' + id;
+
   const attemptTimer = setInterval(() => {
     const now = Date.now();
     for (const [k, v] of attempts) if (v.reset < now) attempts.delete(k);
+    for (const [k, v] of failures) if (v.reset < now) failures.delete(k);
   }, 600e3);
   attemptTimer.unref();
 
@@ -338,10 +362,13 @@ async function createApp({
     checkRate(req);
     const body = await readJson(req);
     const password = typeof body.password === 'string' ? body.password : '';
+    const key = loginKey(body.email);
+    checkAccount(key);
     const row = await findUser(body.email);
     // Hash even when the account doesn't exist so timing doesn't reveal who has one.
     const ok = await passwordMatches(row || { salt: 'x'.repeat(32), pass_hash: '0'.repeat(128) }, password) && !!row;
-    if (!ok) throw new HttpError(401, 'Wrong email or password');
+    if (!ok) { wrongPassword(key); throw new HttpError(401, 'Wrong email or password'); }
+    failures.delete(key);
     const token = await createSession(row.id);
     sendJson(res, 200, { user: userJson(row) }, { 'Set-Cookie': sessionCookie(req, token, SESSION_DAYS * 86400) });
   }, { auth: false });
@@ -388,6 +415,7 @@ async function createApp({
     await db.run("DELETE FROM tokens WHERE user_id = ? AND kind = 'reset'", [row.user_id]);
     await db.run('DELETE FROM sessions WHERE user_id = ?', [row.user_id]);
     const user = await userById(row.user_id);
+    failures.delete(loginKey(user.email)); failures.delete(accountKey(user.id)); // proved they own the inbox
     queueMail({ to: user.email, ...templates.passwordChanged({ email: user.email }) });
     const token = await createSession(user.id);
     sendJson(res, 200, { user }, { 'Set-Cookie': sessionCookie(req, token, SESSION_DAYS * 86400) });
@@ -398,14 +426,100 @@ async function createApp({
     const body = await readJson(req);
     const current = typeof body.current === 'string' ? body.current : '';
     const password = validatePassword(body.password, 'New password');
+    checkAccount(accountKey(user.id));
     const row = await db.get('SELECT pass_hash, salt FROM users WHERE id = ?', [user.id]);
-    if (!(await passwordMatches(row, current))) throw new HttpError(400, 'Your current password is wrong');
+    if (!(await passwordMatches(row, current))) { wrongPassword(accountKey(user.id)); throw new HttpError(400, 'Your current password is wrong'); }
+    failures.delete(accountKey(user.id));
     await setPassword(user.id, password);
     // Keep this device signed in; sign out all the others.
     await db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', [user.id, user.sessionHash]);
     await db.run("DELETE FROM tokens WHERE user_id = ? AND kind = 'reset'", [user.id]);
     queueMail({ to: user.email, ...templates.passwordChanged({ email: user.email }) });
     sendJson(res, 200, { ok: true });
+  });
+
+  /* ---------- your data: download and import ---------- */
+  const EXPORT_FORMAT = 'running-planner-export';
+
+  // Everything you've put in the app, as a file you can keep or import later.
+  // Never includes the password hash, sessions or email links.
+  route('GET', /^\/api\/account\/export$/, async (req, res, { user }) => {
+    const acct = await db.get('SELECT email, email_verified, created_at FROM users WHERE id = ?', [user.id]);
+    const plan = await db.get('SELECT data, updated_at FROM plans WHERE user_id = ?', [user.id]);
+    const rows = await db.all('SELECT * FROM exercises WHERE owner_id = ? ORDER BY id', [user.id]);
+    const body = {
+      format: EXPORT_FORMAT,
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      account: { email: acct.email, emailVerified: !!acct.email_verified, createdAt: new Date(acct.created_at).toISOString() },
+      plan: plan ? JSON.parse(plan.data) : null,
+      planUpdatedAt: plan ? new Date(plan.updated_at).toISOString() : null,
+      customWorkouts: rows.map((r) => {
+        const { custom, ...e } = rowToExercise(r); // eslint-disable-line no-unused-vars
+        return e;
+      }),
+    };
+    const json = JSON.stringify(body, null, 2);
+    const day = new Date().toISOString().slice(0, 10);
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="running-planner-data-${day}.json"`,
+      'Cache-Control': 'no-store',
+    });
+    res.end(json);
+  });
+
+  // Import a downloaded file: replaces the plan and adds the custom workouts.
+  // Workouts get new IDs, and the plan's days that used them are pointed at
+  // the new copies. Workouts you already have (same name, type and steps)
+  // aren't duplicated.
+  route('POST', /^\/api\/account\/import$/, async (req, res, { user }) => {
+    const file = await readJson(req, 3_000_000);
+    if (!file || file.format !== EXPORT_FORMAT) throw new HttpError(400, 'That file isn’t a Running planner data download');
+    if (file.version !== 1) throw new HttpError(400, 'That file was made by a newer version of the app');
+    const plan = file.plan;
+    if (plan !== null && plan !== undefined && (typeof plan !== 'object' || Array.isArray(plan))) throw new HttpError(400, 'The plan in that file is damaged');
+    if (plan && JSON.stringify(plan).length > 600_000) throw new HttpError(413, 'The plan in that file is too large');
+    const workouts = file.customWorkouts == null ? [] : file.customWorkouts;
+    if (!Array.isArray(workouts)) throw new HttpError(400, 'The workouts in that file are damaged');
+    const valid = workouts.map((w, i) => {
+      try { return { old: typeof w.slug === 'string' ? w.slug : null, e: exerciseInput(w || {}) }; }
+      catch (err) { throw new HttpError(400, `Workout ${i + 1} in that file: ${err.message}`); }
+    });
+    const { n } = await db.get('SELECT COUNT(*) AS n FROM exercises WHERE owner_id = ?', [user.id]);
+    const existing = (await db.all('SELECT * FROM exercises WHERE owner_id = ?', [user.id])).map(rowToExercise);
+    const sameAs = (a, b) => a.name === b.name && a.category === b.category && JSON.stringify(a.steps) === JSON.stringify(b.steps);
+    const map = {};
+    let added = 0;
+    for (const { old, e } of valid) {
+      const match = existing.find((x) => sameAs(x, e));
+      let slug;
+      if (match) slug = match.slug;
+      else {
+        if (n + added >= 500) throw new HttpError(400, 'You can save up to 500 custom workouts');
+        slug = `u${user.id}-${slugify(e.name)}-${crypto.randomBytes(3).toString('hex')}`;
+        await db.run(`INSERT INTO exercises (slug, owner_id, name, category, summary, purpose, steps, effort, tips, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [slug, user.id, e.name, e.category, e.summary, e.purpose, JSON.stringify(e.steps), e.effort, JSON.stringify(e.tips), Date.now()]);
+        existing.push({ ...e, slug });
+        added++;
+      }
+      if (old) map[old] = slug;
+    }
+    if (plan) {
+      // Point swapped and added workouts at their new IDs.
+      for (const w of Object.values(plan.weeks || {})) {
+        if (!w || typeof w !== 'object') continue;
+        if (w.swaps && typeof w.swaps === 'object') for (const k in w.swaps) if (map[w.swaps[k]]) w.swaps[k] = map[w.swaps[k]];
+        if (w.extras && typeof w.extras === 'object') {
+          for (const k in w.extras) if (Array.isArray(w.extras[k])) w.extras[k].forEach((x) => { if (x && map[x.slug]) x.slug = map[x.slug]; });
+        }
+      }
+      await db.run(`INSERT INTO plans (user_id, data, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+      [user.id, JSON.stringify(plan), Date.now()]);
+    }
+    sendJson(res, 200, { plan: !!plan, workoutsAdded: added, workoutsMatched: valid.length - added });
   });
 
   /* ---------- deleting the account ---------- */
@@ -416,8 +530,9 @@ async function createApp({
     checkRate(req);
     const body = await readJson(req);
     const password = typeof body.password === 'string' ? body.password : '';
+    checkAccount(accountKey(user.id));
     const row = await db.get('SELECT pass_hash, salt FROM users WHERE id = ?', [user.id]);
-    if (!row || !(await passwordMatches(row, password))) throw new HttpError(400, 'That password isn’t right');
+    if (!row || !(await passwordMatches(row, password))) { wrongPassword(accountKey(user.id)); throw new HttpError(400, 'That password isn’t right'); }
     await db.run('DELETE FROM users WHERE id = ?', [user.id]);
     queueMail({ to: user.email, ...templates.accountDeleted({ email: user.email }) });
     sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
