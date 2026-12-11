@@ -39,7 +39,7 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 - **PDF export.** Download or share the overall plan (races, the year's chart and a week-by-week table, without workout details), or a single week with every session and full workout instructions.
 - **Works on any screen.** Designed for phones, tablets and desktops, with large touch targets on touch screens.
 - **Email sign-in with password recovery.** Each person signs in with their email address and has their own plan and custom workouts. Forgotten passwords are reset with an emailed link.
-- **Light and dark mode.** Follows your device setting.
+- **Light and dark mode.** Follows your device setting, or choose Light or Dark on the Account page.
 
 ---
 
@@ -198,6 +198,7 @@ Everything works the same on a phone:
 The **Account** tab shows the email you're signed in with and whether it's confirmed, and lets you:
 
 - **Change your email address.** We send a link to the new address. Until you click it, you keep signing in with your current address, so a typo can't lock you out. Once confirmed, you sign in with the new address and the old one gets an email saying it was changed. **Cancel the change** stops a change that's waiting.
+- **Appearance.** Choose **Match my device** (the default), **Light** or **Dark**. The choice is remembered on each device, so you can have dark on your phone and light on your laptop, and it applies as soon as the page opens.
 - **Download your data.** **Download my data** saves everything you've put in the app as a JSON file: settings, races, plan, notes, logged runs and custom workouts. Keep it as a backup.
 - **Import from a file.** Choose a file you downloaded, check the summary, and click **Import**. It replaces your current plan and adds the file's custom workouts. Workouts you already have aren't duplicated, and days in the plan that used them are updated to match. It works in a new account too.
 - **Delete your account.** Enter your password and confirm. This permanently removes your account, plan, notes and custom workouts, and signs you out everywhere. Export any PDFs you want to keep first. Afterwards, the same email address can sign up again from scratch.
@@ -612,7 +613,7 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - dot-stuffing, so message content can't end the message early
 - upgrading with STARTTLS before sending credentials, connecting with implicit TLS, and refusing untrusted certificates or servers that don't offer encryption (these use a throwaway certificate and are skipped if `openssl` isn't installed)
 
-**`test/frontend.test.js`** checks the browser files fit together: every element `app.js` looks up exists in `index.html`, and every setting in the setup panel is one the plan understands. A mismatch here would otherwise show up as a blank page.
+**`test/frontend.test.js`** checks the browser files fit together, and that a Light or Dark choice is applied before the page draws: every element `app.js` looks up exists in `index.html`, and every setting in the setup panel is one the plan understands. A mismatch here would otherwise show up as a blank page.
 
 **`test/db.test.js`** covers the database layer on whichever database the tests are using: tables and built-in workouts being created, numeric ids and timestamps, case-insensitive unique emails, transactions rolling back, cascading deletes, reopening safely, and handling Neon connection strings.
 
@@ -669,6 +670,7 @@ running-planner/
 ├── public/                Everything the browser loads
 │   ├── index.html         Page structure: sign-in, plan and library views
 │   ├── plan.js            Training plan logic (no DOM; shared with tests)
+│   ├── theme.js           Applies your Light or Dark choice before the page draws
 │   ├── app.js             Rendering, interactions, API calls, saving
 │   └── styles.css         Styles, light and dark themes
 ├── test/

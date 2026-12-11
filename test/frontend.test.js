@@ -36,3 +36,38 @@ describe('index.html and app.js match', () => {
     assert.ok(html.indexOf('/plan.js') > 0 && html.indexOf('/plan.js') < html.indexOf('/app.js'));
   });
 });
+
+describe('appearance', () => {
+  const vm = require('node:vm');
+  const run = (stored) => {
+    const attrs = {};
+    const ctx = {
+      localStorage: { getItem: () => stored },
+      document: { documentElement: { setAttribute: (k, v) => { attrs[k] = v; } } },
+    };
+    vm.runInNewContext(read('theme.js'), ctx);
+    return attrs['data-theme'];
+  };
+
+  test('a chosen theme is applied before the page draws', () => {
+    assert.equal(run('light'), 'light');
+    assert.equal(run('dark'), 'dark');
+  });
+
+  test('with no choice (or nonsense), the page follows the device', () => {
+    assert.equal(run(null), undefined);
+    assert.equal(run('purple'), undefined);
+  });
+
+  test('theme.js loads in the head, before the stylesheet', () => {
+    const head = html.slice(0, html.indexOf('</head>'));
+    assert.ok(head.indexOf('/theme.js') > 0 && head.indexOf('/theme.js') < head.indexOf('/styles.css'));
+  });
+
+  test('the styles have light and dark versions that a choice can override', () => {
+    const css = read('styles.css');
+    assert.match(css, /prefers-color-scheme:\s*dark/);
+    assert.match(css, /:root:not\(\[data-theme="light"\]\)/);
+    assert.match(css, /:root\[data-theme="dark"\]/);
+  });
+});

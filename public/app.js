@@ -828,6 +828,21 @@ $('#pwForm').addEventListener('submit', async (e) => {
   }
 });
 
+/* ---------- appearance ---------- */
+// Light, Dark, or follow the device. Remembered per device (see theme.js).
+function currentTheme() {
+  try { const t = localStorage.getItem('theme'); return t === 'light' || t === 'dark' ? t : 'system'; } catch (e) { return 'system'; }
+}
+function applyTheme(t) {
+  if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  else document.documentElement.removeAttribute('data-theme');
+  try { if (t === 'system') localStorage.removeItem('theme'); else localStorage.setItem('theme', t); } catch (e) { /* not remembered */ }
+}
+document.querySelectorAll('input[name="theme"]').forEach((el) => {
+  el.checked = el.value === currentTheme();
+  el.addEventListener('change', () => { if (el.checked) applyTheme(el.value); });
+});
+
 /* ---------- your data ---------- */
 $('#exportData').addEventListener('click', async () => {
   const ok = $('#dataOk'), err = $('#dataError');

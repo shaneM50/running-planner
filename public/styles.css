@@ -333,3 +333,8 @@ label.check.easier input{width:16px;height:16px}
 /* ---------- missed running ---------- */
 .holdnote{margin:12px 0 0;padding:10px 12px;border-radius:6px;font-size:.92rem;background:color-mix(in srgb, var(--build) 14%, transparent);border-left:3px solid var(--build)}
 .holdnote strong{white-space:nowrap}
+
+/* ---------- appearance ---------- */
+.themepick{border:none;margin:14px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px 22px}
+.themepick label.check{margin-top:0}
+.themepick input{accent-color:var(--build);width:18px;height:18px}
