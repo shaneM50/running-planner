@@ -309,13 +309,13 @@ function updateRaceNotes() {
         : `Builds to about <strong>${t.reachedVol} ${u}</strong> a week with a long run of <strong>${t.reachedLR} ${u}</strong>, what a ${esc(dist)} needs.`);
       if (t.steep) {
         el.className = 'racenote warn';
-        el.innerHTML += ` To get there in time, some weeks rise by up to ${Math.round(t.maxRise * 100)}%: within UESCA’s maximum, but steeper than the usual 5–10%. A later race would allow gentler increases.`;
+        el.innerHTML += ` To get there in time, some weeks rise by up to ${Math.round(t.maxRise * 100)}%: within the safe maximum for your volume, but steeper than the usual 5–10%. A later race would allow gentler increases.`;
       }
       return;
     }
     el.className = 'racenote warn';
     const short = [volShort && `about ${t.reachedVol} ${u} a week (it needs ${t.targetVol})`, lrShort && `a long run of ${t.reachedLR} ${u} (it needs ${t.longRun})`].filter(Boolean).join(' and ');
-    const steep = t.steep ? ` Getting volume there already takes weekly rises of up to ${Math.round(t.maxRise * 100)}%: within UESCA’s maximum, but steeper than the usual 5–10%.` : '';
+    const steep = t.steep ? ` Getting volume there already takes weekly rises of up to ${Math.round(t.maxRise * 100)}%: within the safe maximum for your volume, but steeper than the usual 5–10%.` : '';
     el.innerHTML = `${pre}A ${esc(dist)} needs ${need}, but by then the plan can only safely reach ${short}.${steep} Volume isn’t raised faster than is safe to fit a date: consider a later or shorter race.`;
   });
 }

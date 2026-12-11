@@ -188,7 +188,7 @@ describe('genPlan: phases around races', () => {
   });
 });
 
-describe('genPlan: weekly volume (race training guide, UESCA guardrails)', () => {
+describe('genPlan: weekly volume (coaching guidelines)', () => {
   test('first week equals current volume', () => {
     assert.equal(P.genPlan(makeState({ settings: { baseVol: 33 } }))[0].vol, 33);
   });
@@ -223,7 +223,7 @@ describe('genPlan: weekly volume (race training guide, UESCA guardrails)', () =>
     plan.filter((w) => !w.cutback).forEach((w) => assert.equal(w.vol, 30));
   });
 
-  test('volume never rises more than UESCA’s maximum for the current volume, checked across many setups', () => {
+  test('volume never rises more than the safe maximum for the current volume, checked across many setups', () => {
     for (const baseVol of [10, 20, 30, 50, 70]) {
       for (const dist of Object.keys(P.DIST)) {
         const plan = P.genPlan(makeState({ settings: { baseVol }, races: [race(24, { dist }), race(44, { dist })] }));
@@ -231,7 +231,7 @@ describe('genPlan: weekly volume (race training guide, UESCA guardrails)', () =>
         for (const w of plan) {
           if (!['base', 'build', 'peak'].includes(w.phase) || w.cutback) { if (w.phase !== 'base' && w.phase !== 'build' && w.phase !== 'peak') last = null; continue; }
           if (last != null) {
-            const cap = P.uescaMaxIncrease(last);
+            const cap = P.maxWeeklyIncrease(last);
             assert.ok(w.vol <= Math.round(last * (1 + cap)) + 1, `base ${baseVol} ${dist} week ${w.i}: ${w.vol} after ${last}`);
           }
           last = w.vol;
@@ -240,8 +240,8 @@ describe('genPlan: weekly volume (race training guide, UESCA guardrails)', () =>
     }
   });
 
-  test('UESCA’s maximum increases by weekly volume', () => {
-    assert.deepEqual([5, 12, 25, 40, 55, 70, 90].map(P.uescaMaxIncrease), [0.5, 0.35, 0.25, 0.2, 0.15, 0.1, 0.07]);
+  test('the safe maximum increases by weekly volume', () => {
+    assert.deepEqual([5, 12, 25, 40, 55, 70, 90].map(P.maxWeeklyIncrease), [0.5, 0.35, 0.25, 0.2, 0.15, 0.1, 0.07]);
   });
 
   test('uses the smallest steady rise that reaches the target: a distant race rises slowly', () => {
@@ -251,33 +251,33 @@ describe('genPlan: weekly volume (race training guide, UESCA guardrails)', () =>
     assert.equal(far.raceTargets['r40Half marathonA'].reachedVol, 40);
   });
 
-  test('if the target can’t be reached within UESCA’s limits, the plan says so instead of rising faster', () => {
+  test('if the target can’t be reached within the safe limits, the plan says so instead of rising faster', () => {
     const plan = P.genPlan(makeState({ settings: { baseVol: 15 }, races: [race(6, { dist: 'Marathon' })] }));
     const t = plan.raceTargets['r6MarathonA'];
     assert.ok(t.short);
     assert.ok(t.reachedVol < 55);
   });
 
-  test('UESCA’s maximum is a ceiling, not a target: rises are only as big as needed', () => {
+  test('The safe maximum is a ceiling, not a target: rises are only as big as needed', () => {
     const relaxed = P.genPlan(makeState({ settings: { baseVol: 20 }, races: [race(40, { dist: 'Half marathon' })] }));
     const t = relaxed.raceTargets['r40Half marathonA'];
     assert.ok(t.maxRise < 0.05, `a distant race rises gently (${t.maxRise})`);
     assert.ok(!t.steep);
   });
 
-  test('when the date needs it, rises can go above 10% (up to UESCA’s maximum), and are flagged', () => {
+  test('when the date needs it, rises can go above 10% (up to the safe maximum), and are flagged', () => {
     const plan = P.genPlan(makeState({ settings: { baseVol: 20 }, races: [race(8, { dist: 'Half marathon' })] }));
     const t = plan.raceTargets['r8Half marathonA'];
-    assert.ok(t.maxRise > 0.1 && t.maxRise <= P.uescaMaxIncrease(20), String(t.maxRise));
+    assert.ok(t.maxRise > 0.1 && t.maxRise <= P.maxWeeklyIncrease(20), String(t.maxRise));
     assert.ok(t.steep);
     assert.equal(t.reachedVol, 40);
   });
 
   test('33 km a week can rise up to 20%, but only when needed', () => {
-    assert.equal(P.uescaMaxIncrease(33), 0.2);
+    assert.equal(P.maxWeeklyIncrease(33), 0.2);
     const plan = P.genPlan(makeState({ settings: { baseVol: 33 }, races: [race(9, { dist: 'Marathon' })] }));
     const rises = plan.filter((w) => w.rise).map((w) => w.rise);
-    assert.ok(rises.every((r) => r <= P.uescaMaxIncrease(plan.find((w) => w.rise === r).vol) + 1e-9));
+    assert.ok(rises.every((r) => r <= P.maxWeeklyIncrease(plan.find((w) => w.rise === r).vol) + 1e-9));
     assert.ok(Math.max(...rises) > 0.1, 'needs more than 10% to reach 55 km in time');
   });
 
@@ -294,7 +294,7 @@ describe('genPlan: weekly volume (race training guide, UESCA guardrails)', () =>
     assert.equal(plan[3].vol, Math.round(30 * 0.7));
   });
 
-  test('before a race, recovery weeks are counted back from its taper: the guide’s worked example', () => {
+  test('before a race, recovery weeks are counted back from its taper: a worked example', () => {
     // 20 km a week, half marathon in week 17: recovery weeks 4, 8 and 12, then 3 full weeks to the taper.
     const plan = P.genPlan(makeState({ settings: { baseVol: 20, longRun: 7, days: 4 }, races: [race(16, { dist: 'Half marathon' })] }));
     assert.deepEqual(plan.filter((w) => w.cutback && w.i < 16).map((w) => w.i + 1), [4, 8, 12]);
@@ -375,7 +375,7 @@ describe('genPlan: weekly volume (race training guide, UESCA guardrails)', () =>
   });
 });
 
-describe('the long run (race training guide)', () => {
+describe('the long run', () => {
   const lrs = (plan) => plan.map((w) => w.longRun);
 
   test('grows about 1 km per build week toward the race’s peak long run', () => {
@@ -1130,7 +1130,7 @@ describe('strength placement: hard days hard, easy days easy', () => {
   });
 });
 
-describe('strength during a taper (UESCA’s rough guidelines)', () => {
+describe('strength during a taper (rough guidelines)', () => {
   const strengthIn = (state, plan, i) => {
     const days = daysOf(state, plan, i);
     const k = days.findIndex((d) => d.extras.some((e) => /^strength/.test(e.slug)));

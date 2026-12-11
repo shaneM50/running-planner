@@ -30,10 +30,10 @@ const CAT_WEIGHT = { easy: 1, recovery: 1, long: 2.3, workout: 1.1, race: 0, cro
 const DIST = { '5K': [5, 3.1], '10K': [10, 6.2], 'Half marathon': [21.1, 13.1], 'Marathon': [42.2, 26.2] };
 
 /*
- * Coaching targets per race distance, from the race training guide (UESCA
- * guidance as guardrails, at the cautious low end of every range):
+ * Coaching targets per race distance, from established coaching guidelines,
+ * at the cautious low end of every range:
  *   vol       indicative peak weekly volume, km
- *   longRun   peak long run, km (at or just below UESCA's typical longest run)
+ *   longRun   peak long run, km (at or just below the typical longest run for the distance)
  * Peak weekly volume is lower with only 3 run days, so midweek runs stay modest.
  */
 const TARGETS = {
@@ -45,12 +45,12 @@ const TARGETS = {
 const THREE_DAY_FACTOR = 0.95;
 /**
  * A "gentle" weekly rise. Plans use the smallest rise that reaches the target
- * in time, up to UESCA's maximum for the current volume; rises above this are
- * allowed but flagged, since UESCA's figures are ceilings, not targets.
+ * in time, up to the safe maximum for the current volume; rises above this are
+ * allowed but flagged, since those maximums are ceilings, not targets.
  */
 const GENTLE_STEP = 0.10;
-/** UESCA's maximum weekly increase for a current weekly volume, in km. */
-function uescaMaxIncrease(km) {
+/** The safe maximum weekly increase for a current weekly volume, in km. */
+function maxWeeklyIncrease(km) {
   return km < 8 ? 0.5 : km < 17 ? 0.35 : km < 33 ? 0.25 : km < 49 ? 0.2 : km < 65 ? 0.15 : km < 81 ? 0.1 : 0.07;
 }
 /** Longest the long run may be as a share of the week, by run days (more days, smaller share). */
@@ -65,7 +65,7 @@ const LONG_START = { 3: 0.4, 4: 0.35, 5: 0.33, 6: 0.3, 7: 0.27 };
  */
 const RECOVERY = { '5K': [0.65], '10K': [0.6], 'Half marathon': [0.5, 0.78], 'Marathon': [0.35, 0.55, 0.8] };
 /**
- * Missed running. The guide: after missed weeks or illness, hold or reduce
+ * Missed running. The guidelines: after missed weeks or illness, hold or reduce
  * volume rather than catching up. A finished week logged under 75% of plan
  * counts as short. The next training week then repeats the last week you
  * completed in full (a hold), or after 2 or more short weeks in a row drops
@@ -76,7 +76,7 @@ const REDUCE_AFTER_MISSED = 0.8;
 
 /**
  * A recovery (easier) week keeps this share of the current level: a 30% cut,
- * the cautious end of the guide's 30–50%. All easy running, RPE 6 or below.
+ * the cautious end of the usual 30–50%. All easy running, RPE 6 or below.
  */
 const CUTBACK = 0.7;
 
@@ -91,14 +91,14 @@ function recoveryFactors(r) {
 }
 
 // Taper weeks before race week. The longest run then falls 2 weeks before a
-// 5K, 10K or half marathon and 3 weeks before a marathon, as the guide sets out.
+// 5K, 10K or half marathon and 3 weeks before a marathon, as the guidelines set out.
 const TAPER = { '5K': 1, '10K': 1, 'Half marathon': 1, 'Marathon': 2 };
 // Run days, counted back from the long run (0). Up to 5 days a week there's
 // a rest day on both sides of the long run (-1 and +1, which is -6). Six days
 // keep the rest day after it; seven days have none.
 const PATTERNS = { 3: [0, -3, -5], 4: [0, -2, -3, -5], 5: [0, -2, -3, -4, -5], 6: [0, -1, -2, -3, -4, -5], 7: [0, -1, -2, -3, -4, -5, -6] };
 // Which library workout each phase uses for the long run (L) and quality days (a, b).
-// One quality session a week at most, as the guide sets out. 'a' is that
+// One quality session a week at most, as the guidelines set out. 'a' is that
 // session; base weeks only get strides, and the first 4 weeks are all easy.
 const PHASE_EX = {
   base: { L: 'long-run', a: 'strides' },
@@ -252,7 +252,7 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
     span.slice(peakN, peakN + buildN).forEach((w) => { weeks[w].phase = 'build'; owner[w] = 'A'; });
   }
 
-  // Strength in taper and race weeks (UESCA's rough guidelines; little
+  // Strength in taper and race weeks (rough guidelines; little
   // research exists): no lower-body work in a 5K, 10K or half marathon taper;
   // for a marathon, limited lower-body work in the first taper week only.
   // Core and upper body can continue throughout, lighter than usual.
@@ -300,7 +300,7 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
   // 1. Which training weeks are recovery (easier) weeks: one after every 3
   //    build weeks (every 2 for runners under 16 km a week). Before a race,
   //    the pattern is counted back from the last week before its taper, as
-  //    the guide does: full, full, full, recovery, full, full, full... so the
+  //    the guidelines do: full, full, full, recovery, full, full, full... so the
   //    run-in to a taper is never more than 3 hard weeks. Weeks with no race
   //    ahead count forward from the start. The runner's choice always wins.
   const cycle = base * toKm < 16 ? 3 : 4;
@@ -394,14 +394,14 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
         lr = Math.min(lr, round1(v * shareCap(t)));
         w.longRun = round1(lr); lastLR = w.longRun;
         // Growth to next week: the smallest steady rate that reaches the
-        // target by the race's peak week, never above UESCA's maximum for the
+        // target by the race's peak week, never above the safe maximum for the
         // current volume (a ceiling, not a target). Never raised beyond that
         // to fit a date.
         if (t && level < t.vol) {
           const m = fullWeeksAfter(w.i, t.peakEnd);
           if (m > 0) {
             const needed = Math.pow(t.vol / level, 1 / m) - 1;
-            const rate = Math.min(needed, uescaMaxIncrease(level * toKm));
+            const rate = Math.min(needed, maxWeeklyIncrease(level * toKm));
             level = Math.min(t.vol, level * (1 + rate));
             w.rise = rate;
             maxRise[g.id] = Math.max(maxRise[g.id] || 0, rate);
@@ -457,7 +457,7 @@ function genPlan(state, { exercises, today = new Date() } = {}) {
   }
 
   // 4. Can each A and B race's targets be reached safely? If not, say so:
-  //    the guide's advice is a later or shorter race, not faster increases.
+  //    the advice is a later or shorter race, not faster increases.
   weeks.raceTargets = {};
   for (const r of goalRaces) {
     const t = targetFor(r);
@@ -680,6 +680,6 @@ return {
   DAY, N, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
   iso, parse, addDays, monday, r1, uid, mod7,
   defaults, normalize, genPlan, nextGoal, sessions, describeWeek, dayDistance, strengthDay, STRENGTH_PHASES, TRAINING_PHASES, CUTBACK,
-  TARGETS, THREE_DAY_FACTOR, GENTLE_STEP, SHORT_WEEK, REDUCE_AFTER_MISSED, uescaMaxIncrease, LONG_SHARE, BUILD_EX, ALL_EASY_WEEKS, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
+  TARGETS, THREE_DAY_FACTOR, GENTLE_STEP, SHORT_WEEK, REDUCE_AFTER_MISSED, maxWeeklyIncrease, LONG_SHARE, BUILD_EX, ALL_EASY_WEEKS, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
 };
 });

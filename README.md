@@ -2,7 +2,7 @@
 
 A web app for planning a full year of running training around the races you care about.
 
-You tell it your goal races and how much you run now. Each race distance sets how far the plan builds, following a coaching guide based on UESCA guidance and erring on the cautious side. It lays out 52 weeks of training: easy base building, harder build and peak blocks, a taper before each key race, and recovery afterwards. Each week gets a day-by-day schedule of workouts. Every workout links to a library entry explaining what it is, why you're doing it, how to run it, and how hard it should feel.
+You tell it your goal races and how much you run now. Each race distance sets how far the plan builds, following established coaching guidelines and erring on the cautious side. It lays out 52 weeks of training: easy base building, harder build and peak blocks, a taper before each key race, and recovery afterwards. Each week gets a day-by-day schedule of workouts. Every workout links to a library entry explaining what it is, why you're doing it, how to run it, and how hard it should feel.
 
 As the year goes on, you tick off sessions, log what you actually ran, keep notes, and swap workouts to fit your life. You can export the whole plan, or any single week, as a PDF to send to a coach, a training partner or yourself. Everything is saved to your account on the server, and the app works on phones, tablets and desktops.
 
@@ -28,9 +28,9 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 
 - **A year at a glance.** A chart of all 52 weeks shows planned mileage as bars, coloured by training phase. It also marks your races, today's week, and what you actually ran.
 - **Plans built around your races.** A races get a full build, peak and taper. B races get a short taper. C races are treated as training runs. Recovery weeks follow automatically.
-- **Coaching-guide progression.** Each race distance sets a peak weekly volume and peak long run. Mileage rises only as fast as it needs to get there, never above UESCA's maximum weekly increase, with a recovery week after every three build weeks. If a race is too soon to build safely, the plan says so.
+- **Coaching-guide progression.** Each race distance sets a peak weekly volume and peak long run. Mileage rises only as fast as it needs to get there, never above the safe maximum weekly increase, with a recovery week after every three build weeks. If a race is too soon to build safely, the plan says so.
 - **Several workouts per day.** Add any workout from your library to a day, such as strength or cross-training after an easy run, or a second run with its own distance.
-- **A strength session every week**, added to a day alongside a run so it doesn't change your mileage, and lighter around races, following UESCA's taper guidelines.
+- **A strength session every week**, added to a day alongside a run so it doesn't change your mileage, and lighter around races, following coaching guidelines for tapering.
 - **Day-by-day sessions.** Each week is split into runs based on how many days you run and which day you do your long run. The first four weeks are all easy; after that there's one quality session a week at most: strides in base, intervals (5K, 10K) or tempo (half, marathon) in build, race-pace work in peak, sharpeners in the taper.
 - **Workout library.** 29 built-in workouts, each with a summary, purpose, step-by-step instructions, effort guide and tips. Add your own or copy and customise a built-in one.
 - **Swap any day.** Replace a planned workout with anything from the library. The week's distance is rebalanced across the other days.
@@ -120,7 +120,7 @@ The week panel shows:
 
 On a day you also run, do strength later in the day, at least 6 hours after the run. It's never placed the day before a quality session or the long run. These are only defaults: some people prefer strength after an easy run, so move it wherever suits you. 
 
-**Strength in a taper.** UESCA notes there's little research on tapering strength training for runners, so it offers rough guidelines, which the plan follows:
+**Strength in a taper.** There's little research on tapering strength training for runners, so the plan follows rough guidelines:
 
 | Week | 5K, 10K, half marathon | Marathon |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ To change it for a week, remove it with **×** and, if you want it on a differen
 
 **Change the distance of a run.** Click or tap any run's distance and type a new one. Only that run changes; the other days keep their suggested distances, and the week's total (and its bar in the chart) updates to match. Changed distances are highlighted, with a ↺ button to go back to the suggestion, and **Use suggested distances** resets the whole week. If you later change the week's planned mileage, only the runs you haven't changed are adjusted. Rest days, race days and cross-training don't have a distance to change.
 
-**Missed a week?** Log what you actually ran, or use **I missed this week** to record 0. Once that week is over, if you ran under 75% of the plan, the plan holds back instead of catching up, following the guide:
+**Missed a week?** Log what you actually ran, or use **I missed this week** to record 0. Once that week is over, if you ran under 75% of the plan, the plan holds back instead of catching up:
 - **After one short week,** the next week repeats your last full week instead of rising.
 - **After two or more short weeks in a row,** it steps back to about 80% of your last full week, then builds again.
 - **The long run steps back the same way,** and the missed kilometres are never added back later.
@@ -224,7 +224,7 @@ Every change saves automatically a moment after you make it. The status line und
 
 The training logic lives in `public/plan.js`. It runs in the browser, so the plan updates instantly as you edit.
 
-**Coaching rules.** The plan follows a race training guide that uses UESCA (United Endurance Sports Coaching Academy) guidance as its guardrails, always taking the cautious end of any range.
+**Coaching rules.** The plan follows established coaching guidelines, always taking the cautious end of any range.
 
 | Race | Peak long run | Peak weekly volume | Longest run | Taper |
 | --- | --- | --- | --- | --- |
@@ -233,7 +233,7 @@ The training logic lives in `public/plan.js`. It runs in the browser, so the pla
 | Half marathon | 18 km | 40 km | 2 weeks before | 1 week + race week |
 | Marathon | 30 km | 55 km | 3 weeks before | 2 weeks + race week |
 
-With 3 run days, peak weekly volume is 5% lower so midweek runs don't get too long. If you already run more than a race's peak, your volume holds rather than rising (a 5K doesn't need a 60 km week). For marathons, recreational runners should keep long runs to about 2.5 hours even if that falls short of 30 km (Jack Daniels' guidance, which UESCA cites). The app doesn't know your pace, so it can't apply this itself: the long run workouts used in marathon training carry it as a tip, and you can shorten a long run by tapping its distance.
+With 3 run days, peak weekly volume is 5% lower so midweek runs don't get too long. If you already run more than a race's peak, your volume holds rather than rising (a 5K doesn't need a 60 km week). For marathons, recreational runners should keep long runs to about 2.5 hours even if that falls short of 30 km, since longer runs add more fatigue than benefit for most. The app doesn't know your pace, so it can't apply this itself: the long run workouts used in marathon training carry it as a tip, and you can shorten a long run by tapping its distance.
 
 **Phases.** The plan works backwards from each A race: race week, the taper before it, and before that up to 3 weeks of peak and 8 of build. Each B race gets a single lighter week before it. After each race comes a reverse taper (below), and after an A race, a first week back at base.
 
@@ -262,7 +262,7 @@ Volume comes back before intensity: the first recovery week is all easy running,
 **Weekly volume.**
 - Week 1 is your current volume.
 - Volume rises toward the next A race's peak at the smallest steady rate that gets there in time. That's usually 5–10% a week or less: a race far away rises gently, and many weeks rise only a little.
-- UESCA's maximum weekly increase is the ceiling, never the target:
+- The safe maximum weekly increase for your volume is the ceiling, never the target:
 
   | Current weekly volume | Maximum increase |
   | --- | --- |
@@ -278,7 +278,7 @@ Volume comes back before intensity: the first recovery week is all easy running,
 - After missed running, the plan holds or reduces volume instead of catching up: see "Missed a week?" in [Using the app](#using-the-app).
 - If the target can't be reached within those limits, the plan doesn't push harder. The race's note says what it can reach and suggests a later or shorter race. With no A race ahead, volume holds steady.
 - A recovery week follows every three build weeks (every two if you run under 16 km a week), at 30% less volume, all easy. Volume then returns to about where it was.
-- Before a race, recovery weeks are counted back from its taper, as the guide does: 3 full weeks into the taper, a recovery week, 3 full weeks, and so on. So the run-in to any A or B race is never more than 3 hard weeks. If that pattern would put a recovery week at the very start of a block (straight after the plan's first weeks or a race's recovery), it's dropped or moved a week later, so a block can open with up to 4 full weeks. With no race ahead, recovery weeks are counted forward.
+- Before a race, recovery weeks are counted back from its taper: 3 full weeks into the taper, a recovery week, 3 full weeks, and so on. So the run-in to any A or B race is never more than 3 hard weeks. If that pattern would put a recovery week at the very start of a block (straight after the plan's first weeks or a race's recovery), it's dropped or moved a week later, so a block can open with up to 4 full weeks. With no race ahead, recovery weeks are counted forward.
 - Taper weeks run at 75% of the last full week (85% then 70% for a marathon's two).
 - Race week is the race distance plus a small amount of easy running.
 - Recovery weeks follow the reverse taper table above.
@@ -564,11 +564,11 @@ CI does both: the main jobs use SQLite, and a separate job runs the whole suite 
 - the date and number helpers, including across daylight saving changes
 - repairing saved state that's missing fields or contains bad values
 - phases around A, B and C races, including races early in the year and races close together
-- the coaching guide: peak volume and long run by race distance, holding volume for runners already above a target, never rising more than UESCA's maximum for the current volume, rising only as much as needed and flagging steep builds, flagging races too soon to build for, recovery weeks every fourth week (third for newer runners), and the long run's growth, timing and share of the week
+- the coaching guide: peak volume and long run by race distance, holding volume for runners already above a target, never rising more than the safe maximum for the current volume, rising only as much as needed and flagging steep builds, flagging races too soon to build for, recovery weeks every fourth week (third for newer runners), and the long run's growth, timing and share of the week
 - one quality session a week at most, none in the first four weeks, and intervals or tempo by distance
 - missed weeks: holding after one short week, stepping back after two, never adding missed kilometres back, rechecking races, only judging finished weeks, and the undo
 - B races: built for in time (or flagged), no recovery week just before their taper, and the A race after them still getting its full build
-- recovery weeks counted back from each race's taper: the guide's worked example, never more than 3 hard weeks into a taper for any race date, and never a recovery week straight after a race's recovery or at the plan's start
+- recovery weeks counted back from each race's taper: a worked example (recovery weeks 4, 8 and 12), never more than 3 hard weeks into a taper for any race date, and never a recovery week straight after a race's recovery or at the plan's start
 - taper, race week and recovery volumes, in kilometres and miles
 - daily sessions adding up to the week for every combination of run days and long-run day
 - the right workouts for each phase and race distance
