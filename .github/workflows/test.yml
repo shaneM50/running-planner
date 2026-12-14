@@ -31,6 +31,19 @@ jobs:
       - run: npm install
       - run: npm test
 
+  # Checks the code for mistakes without running it (see eslint.config.js).
+  # Like the tests, a problem here stops the deploy.
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - run: npm install
+      - run: npm run lint
+
   # The same suite against a real Postgres server, the database the live
   # site uses on Neon.
   postgres:

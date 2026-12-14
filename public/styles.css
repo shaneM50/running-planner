@@ -237,7 +237,6 @@ dialog{overflow:auto}
 .stack{display:grid;gap:12px;margin-top:14px}
 .stack .row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .emailline{margin:12px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;word-break:break-all}
-.warnline{margin:12px 0 0;padding:10px 12px;border-radius:6px;background:var(--soft);font-size:.92rem}
 .badge{font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
 .okb{background:var(--base);color:#fff}
 .waitb{background:var(--peak);color:#fff}
@@ -285,10 +284,6 @@ button.link.danger{color:var(--race)}
 
 /* ---------- strength session ---------- */
 .exlink.extra{font-size:.88rem;font-weight:500;color:var(--muted);margin-top:2px}
-.strengthrow{margin:8px 0 0}
-.strengthrow:empty{display:none}
-.strengthpick{display:inline-flex;align-items:center;gap:8px;color:var(--muted)}
-.strengthpick select{width:auto;padding:4px 8px}
 
 /* ---------- delete account ---------- */
 .dangerzone{border-color:color-mix(in srgb, var(--race) 40%, var(--line))}

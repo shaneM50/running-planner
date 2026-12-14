@@ -584,7 +584,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres npm test
 
 CI does both: the main jobs use SQLite, and a separate job runs the whole suite against a real Postgres server. Each server test starts the real server on a random port with its own temporary database, which is deleted afterwards.
 
-**`test/plan.test.js`** covers the training logic:
+**`test/plan/`** covers the training logic, in one file per topic:
 - the date and number helpers, including across daylight saving changes
 - repairing saved state that's missing fields or contains bad values
 - phases around A, B and C races, including races early in the year and races close together
@@ -674,12 +674,34 @@ The browser code in `public/app.js` (drawing the pages and handling clicks) isn'
 
 ---
 
+## Checking the code (lint)
+
+ESLint checks the code for mistakes without running it, such as using a variable before it's set up, which once caused a blank page. The rules are in `eslint.config.js`.
+
+```bash
+npm install          # once, to get ESLint
+npm run lint         # check everything
+npm run lint -- --fix   # fix what can be fixed automatically
+```
+
+GitHub runs it on every push as the **Lint** check. Like a failing test, a lint problem stops the deploy, so run `npm run lint` before you push.
+
 ## Project layout
 
 ```
 running-planner/
-├── server.js              HTTP server: routing, auth, API, static files.
-│                          Exports createApp() so tests can run it.
+├── server.js              Sets up the server: database, sessions, rate limits, email and
+│                          checks shared by the routes. Exports createApp() for the tests.
+├── routes/                The API, one file per area (each gets the shared helpers from server.js)
+│   ├── auth.js            Who's signed in, signing up, in and out, passwords
+│   ├── account.js         Your data (download, import), deleting the account, email address
+│   ├── plan.js            Loading and saving the plan
+│   ├── exercises.js       The workout library
+│   └── exports.js         PDF exports
+├── lib/
+│   ├── http.js            Request and response helpers: JSON, cookies, errors
+│   └── static.js          Serves public/ with security headers, and the service worker
+├── eslint.config.js       Rules for `npm run lint`
 ├── db.js                  Database layer: Postgres or SQLite, schema, setup, seeding
 ├── exercises.seed.js      Built-in workout library
 ├── mail/
@@ -689,7 +711,7 @@ running-planner/
 │   ├── writer.js          Minimal PDF writer: pages, text, shapes, wrapping
 │   ├── metrics.js         Helvetica character widths for measuring text
 │   └── exports.js         Lays out the overall plan and weekly PDFs
-├── package.json           Scripts (start, dev, test) and Node version
+├── package.json           Scripts (start, dev, test, lint) and Node version
 ├── Dockerfile             Container image for deployment
 ├── render.yaml            Render Blueprint: the free service and its settings
 ├── DEPLOYMENT.md          Guide: GitHub, Neon, Render, automatic tests and deploys
@@ -707,7 +729,8 @@ running-planner/
 │   ├── app.js             Rendering, interactions, API calls, saving
 │   └── styles.css         Styles, light and dark themes
 ├── test/
-│   ├── plan.test.js       Unit tests for the training logic
+│   ├── plan/              Unit tests for the training logic, by topic: basics, phases,
+│   │                      volume, sessions, strength, after-races, missed-weeks (+ helpers.js)
 │   ├── frontend.test.js   Checks index.html and app.js match
 │   ├── db.test.js         Tests for the database layer (SQLite or Postgres)
 │   ├── pdf.test.js        Tests for the PDF writer and exports
@@ -716,7 +739,7 @@ running-planner/
 │   ├── api.test.js        Integration tests for the server
 │   └── helpers.js         Test server and cookie-aware HTTP client
 ├── .github/workflows/
-│   └── test.yml           CI: tests and coverage on every push
+│   └── test.yml           CI: tests, lint and coverage on every push
 └── data/                  Created at runtime; holds planner.db (git-ignored)
 ```
 

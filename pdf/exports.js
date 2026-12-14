@@ -216,7 +216,6 @@ function buildPlanPdf({ state, exercises, locale, owner = '', now = new Date(), 
   L.gap(14);
 
   // Races
-  const start = all[0].start, end = P.addDays(all[all.length - 1].start, 7);
   const races = state.races.map((r) => ({ ...r, d: P.parse(r.date) })).filter((r) => r.d)
     .sort((a, b) => a.d - b.d);
   L.heading('Races');

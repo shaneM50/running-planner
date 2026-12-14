@@ -3,7 +3,7 @@
 
 /* ---------- shared plan logic (plan.js) ---------- */
 const P = window.Planner;
-const { DAY, N, DN, DN_LONG, PH, CAT_NAMES, DIST, iso, parse, addDays, monday, r1, uid, mod7, normalize } = P;
+const { DAY, N, DN, DN_LONG, PH, CAT_NAMES, DIST, iso, parse, addDays, monday, r1, uid, normalize } = P;
 const defaults = () => P.defaults();
 
 /* ---------- utilities ---------- */
@@ -285,7 +285,7 @@ function totalNote(w) {
 }
 
 function renderWeek() {
-  const w = PLAN[selected], d = P.weekData(state, w), end = addDays(w.start, 6);
+  const w = PLAN[selected], d = P.weekData(state, w);
   const o = d.override != null && d.override !== '';
   const racesTxt = w.races.map((r) => `${esc(r.name || r.dist)} (${esc(r.dist)}, ${r.priority} race) on ${esc(fmt(r.d, { weekday: 'long', day: 'numeric', month: 'short' }))}`).join('; ');
   $('#week').innerHTML = `

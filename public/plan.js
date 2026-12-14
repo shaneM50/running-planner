@@ -826,10 +826,9 @@ function catOf(slug) {
 
 
 return {
-  DAY, N, MAX_WEEKS, DN, DN_LONG, PH, CAT_NAMES, CAT_WEIGHT, DIST, TAPER, PATTERNS, PHASE_EX, PEAK_EX,
-  iso, parse, addDays, monday, r1, uid, mod7,
-  weekKey, weekData, defaultWindowStart, freezeWeek, weeksToFreeze, isFrozen, HORIZON, currentStart,
-  defaults, normalize, genPlan, nextGoal, sessions, describeWeek, dayDistance, strengthDay, STRENGTH_PHASES, TRAINING_PHASES, CUTBACK,
-  TARGETS, THREE_DAY_FACTOR, GENTLE_STEP, SHORT_WEEK, REDUCE_AFTER_MISSED, maxWeeklyIncrease, LONG_SHARE, BUILD_EX, ALL_EASY_WEEKS, EDITABLE_PHASES, RECOVERY, RETURN_LEVEL,
+  DAY, N, MAX_WEEKS, DN, DN_LONG, PH, CAT_NAMES, DIST, PHASE_EX, PEAK_EX, iso, parse, addDays, monday, r1,
+  uid, mod7, weekKey, weekData, defaultWindowStart, freezeWeek, weeksToFreeze, isFrozen, HORIZON,
+  currentStart, defaults, normalize, genPlan, nextGoal, sessions, describeWeek, dayDistance, TRAINING_PHASES,
+  CUTBACK, THREE_DAY_FACTOR, maxWeeklyIncrease, LONG_SHARE, EDITABLE_PHASES,
 };
 });
