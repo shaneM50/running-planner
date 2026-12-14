@@ -57,35 +57,59 @@ function wkData(i) {
   return state.weeks[key];
 }
 
-/** The 52 weeks on screen: [winStart, winStart + N). */
+/*
+ * The chart draws every week of the plan in a strip you scroll sideways
+ * (swipe on a phone). On a wide screen 52 weeks fit across; on a phone, fewer.
+ * winStart is the first week at the left edge: the summary, the dates above
+ * the chart and the overall PDF cover the 52 weeks from there.
+ */
+const AXIS_W = 34, BW = 20, CH = 250;
 let winStart = null;
 const windowWeeks = () => PLAN.slice(winStart, winStart + N);
 function clampWindow() {
   if (winStart == null) winStart = P.defaultWindowStart(PLAN);
   winStart = Math.max(0, Math.min(winStart, PLAN.length - N));
 }
-/** Move the window so the selected week is on screen. */
-function showSelected() {
-  clampWindow();
-  if (selected < winStart) winStart = selected;
-  else if (selected >= winStart + N) winStart = selected - N + 1;
-  clampWindow();
+/** Pixels per chart unit: 52 weeks fill the width, but never smaller than a phone can tap. */
+function chartScale() {
+  const w = $('#strip').clientWidth || 1074;
+  return Math.max(0.63, w / (AXIS_W + N * BW + 6));
+}
+const weekX = (i) => i * BW; // in chart units, within the bars' own SVG
+function scrollToWeek(i, smooth) {
+  const strip = $('#strip');
+  strip.scrollTo({ left: Math.max(0, weekX(i) * chartScale()), behavior: smooth ? 'smooth' : 'instant' });
+}
+/** After scrolling: the first week at the left edge becomes the window. */
+function windowFromScroll() {
+  const strip = $('#strip');
+  const first = Math.round(strip.scrollLeft / (BW * chartScale()));
+  const next = Math.max(0, Math.min(first, PLAN.length - N));
+  if (next !== winStart) { winStart = next; renderSummary(); }
+  renderChartNav();
 }
 
 function renderChart() {
-  const X0 = 34, BW = 20, base = 200, top = 34;
-  const win = windowWeeks();
-  const maxV = Math.max(10, ...win.map((w) => Math.max(w.total, actual(w.i) || 0))) * 1.1;
+  clampWindow();
+  const base = 200, top = 34, scale = chartScale();
+  const maxV = Math.max(10, ...PLAN.map((w) => Math.max(w.total, actual(w.i) || 0))) * 1.1; // whole plan: bars don't change height as you scroll
   const y = (v) => base - v / maxV * (base - top);
-  const xOf = (w) => X0 + (w.i - winStart) * BW;
-  let s = '';
+  const W = PLAN.length * BW + 6;
+  // The pinned scale on the left.
+  let ax = `<text class="gl" x="0" y="${top - 14}">${U()}</text>`; // per week; kept short so it fits the narrow scale
   const step = niceStep(maxV);
-  for (let v = step; v < maxV; v += step) s += `<line class="grid" x1="${X0 - 4}" x2="1074" y1="${y(v)}" y2="${y(v)}"/><text class="gl" x="0" y="${y(v) + 3}">${v}</text>`;
-  s += `<line class="grid" x1="${X0 - 4}" x2="1074" y1="${base}" y2="${base}"/>`;
-  s += `<text class="gl" x="0" y="${top - 14}">${U()}/week</text>`;
+  for (let v = step; v < maxV; v += step) ax += `<text class="gl" x="0" y="${y(v) + 3}">${v}</text>`;
+  const axis = $('#axis');
+  axis.setAttribute('viewBox', `0 0 ${AXIS_W} ${CH}`);
+  axis.setAttribute('width', AXIS_W * scale); axis.setAttribute('height', CH * scale);
+  axis.innerHTML = ax;
+  // The weeks.
+  let s = '';
+  for (let v = step; v < maxV; v += step) s += `<line class="grid" x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}"/>`;
+  s += `<line class="grid" x1="0" x2="${W}" y1="${base}" y2="${base}"/>`;
   let lastM = -1, lastX = -99;
-  win.forEach((w, j) => {
-    const x = xOf(w) + 3, h = Math.max(1, base - y(w.total));
+  PLAN.forEach((w) => {
+    const x = weekX(w.i) + 3, h = Math.max(1, base - y(w.total));
     s += `<rect x="${x}" y="${base - h}" width="14" height="${h}" rx="2" fill="var(--${w.phase})" opacity="${w.cutback ? 0.55 : 1}"/>`;
     const a = actual(w.i);
     if (a != null && a > 0) { const ah = base - y(a); s += `<rect x="${x + 5}" y="${base - ah}" width="4" height="${ah}" rx="1" fill="var(--ink)"/>`; }
@@ -98,7 +122,7 @@ function renderChart() {
     const m = w.start.getMonth();
     if (m !== lastM) {
       if (x - lastX > 36) {
-        const withYear = m === 0 || j === 0;
+        const withYear = m === 0 || w.i === 0;
         s += `<text class="ml${withYear ? ' yr' : ''}" x="${x}" y="${base + 18}">${esc(fmt(w.start, withYear ? { month: 'short', year: 'numeric' } : { month: 'short' }))}</text>`;
         lastX = x + (withYear ? 30 : 0);
       }
@@ -107,34 +131,41 @@ function renderChart() {
     if (w.i === selected) s += `<rect class="sel" x="${x - 2.5}" y="${base - h - 2.5}" width="19" height="${h + 5}" rx="3"/>`;
   });
   const t = todayIdx();
-  if (t >= winStart && t < winStart + N) { const tx = X0 + (t - winStart) * BW + 10; s += `<line class="today" x1="${tx}" x2="${tx}" y1="${top - 6}" y2="${base + 24}"/><text class="tl" x="${tx + 4}" y="${base + 36}">Today</text>`; }
-  win.forEach((w) => {
+  if (t >= 0 && t < PLAN.length) { const tx = weekX(t) + 10; s += `<line class="today" x1="${tx}" x2="${tx}" y1="${top - 6}" y2="${base + 24}"/><text class="tl" x="${tx + 4}" y="${base + 36}">Today</text>`; }
+  PLAN.forEach((w) => {
     const lbl = `Week of ${fmt(w.start, { day: 'numeric', month: 'short', year: 'numeric' })}: ${PH[w.phase].name}, ${w.total} ${U()}${w.races.length ? ', race: ' + (w.races[0].name || w.races[0].dist) : ''}`;
-    s += `<rect class="hit" data-w="${w.i}" x="${xOf(w)}" y="0" width="${BW}" height="250" tabindex="0" role="button" aria-label="${esc(lbl)}" aria-pressed="${w.i === selected}"><title>${esc(lbl)}</title></rect>`;
+    s += `<rect class="hit" data-w="${w.i}" x="${weekX(w.i)}" y="0" width="${BW}" height="${CH}" tabindex="${w.i === selected ? 0 : -1}" role="button" aria-label="${esc(lbl)}" aria-pressed="${w.i === selected}"><title>${esc(lbl)}</title></rect>`;
   });
-  $('#chart').innerHTML = s;
+  const chart = $('#chart');
+  chart.setAttribute('viewBox', `0 0 ${W} ${CH}`);
+  chart.setAttribute('width', W * scale); chart.setAttribute('height', CH * scale);
+  chart.innerHTML = s;
+  if (!chartPlaced) { chartPlaced = true; scrollToWeek(winStart, false); }
   renderChartNav();
+  requestAnimationFrame(renderChartNav); // once the browser has applied the scroll position
   keepSelectedInView();
 }
+let chartPlaced = false;
 
 /** Earlier / Today / Later, and the dates on screen. */
 function renderChartNav() {
   const win = windowWeeks(), first = win[0], last = win[win.length - 1];
   $('#navRange').textContent = `${fmt(first.start, { month: 'short', year: 'numeric' })} to ${fmt(addDays(last.start, 6), { month: 'short', year: 'numeric' })}`;
-  $('#navEarlier').disabled = winStart <= 0;
-  $('#navLater').disabled = winStart >= PLAN.length - N;
+  const strip = $('#strip');
+  $('#navEarlier').disabled = strip.scrollLeft <= 1;
+  $('#navLater').disabled = strip.scrollLeft >= strip.scrollWidth - strip.clientWidth - 1;
   const t = todayIdx();
   $('#navToday').disabled = winStart === P.defaultWindowStart(PLAN) && selected === Math.max(0, t);
 }
 
+/** Scroll just enough to show the selected week, if it's off screen. */
 function keepSelectedInView() {
-  const strip = $('.strip'), svg = $('#chart');
+  const strip = $('#strip');
   if (!strip || strip.scrollWidth <= strip.clientWidth + 1) return;
-  const scale = svg.getBoundingClientRect().width / 1074;
-  const x = svg.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft + (34 + (selected - winStart) * 20 + 10) * scale;
-  if (x < strip.scrollLeft + 40 || x > strip.scrollLeft + strip.clientWidth - 40) {
-    strip.scrollLeft = Math.max(0, x - strip.clientWidth / 2);
-  }
+  const scale = chartScale(), axisPx = AXIS_W * scale;
+  const x = weekX(selected) * scale; // from the start of the bars
+  const visibleFrom = strip.scrollLeft, visibleTo = strip.scrollLeft + strip.clientWidth - axisPx - 40 * scale;
+  if (x < visibleFrom || x > visibleTo) strip.scrollLeft = Math.max(0, x - (strip.clientWidth - axisPx) / 2);
 }
 
 function renderLegend() {
@@ -497,13 +528,12 @@ function refresh(opts) {
   updateRaceNotes();
   updateSetupWarn();
   selected = Math.min(PLAN.length - 1, Math.max(0, selected));
-  showSelected();
   renderChart(); renderSummary();
   if (opts && opts.week) renderWeek();
   if (opts && opts.days) renderDays();
 }
 function renderPlan() { renderSettings(); renderRaces(); renderLegend(); refresh({ week: true }); }
-function clampToday() { genPlan(); winStart = null; return Math.min(PLAN.length - 1, Math.max(0, todayIdx())); }
+function clampToday() { genPlan(); winStart = null; chartPlaced = false; return Math.min(PLAN.length - 1, Math.max(0, todayIdx())); }
 
 /* ---------- saving ---------- */
 let saveT = null, saving = Promise.resolve(), unsaved = false;
@@ -1122,13 +1152,22 @@ async function startApp(user) {
 }
 
 /* ---------- plan events ---------- */
-$('#navEarlier').addEventListener('click', () => { winStart -= 13; clampWindow(); renderChart(); renderSummary(); });
-$('#navLater').addEventListener('click', () => { winStart += 13; clampWindow(); renderChart(); renderSummary(); });
+$('#navEarlier').addEventListener('click', () => $('#strip').scrollBy({ left: -13 * BW * chartScale(), behavior: 'smooth' }));
+$('#navLater').addEventListener('click', () => $('#strip').scrollBy({ left: 13 * BW * chartScale(), behavior: 'smooth' }));
 $('#navToday').addEventListener('click', () => {
   winStart = P.defaultWindowStart(PLAN);
   selected = Math.min(PLAN.length - 1, Math.max(0, todayIdx()));
   refresh({ week: true });
+  scrollToWeek(winStart, true);
 });
+// While scrolling, keep the buttons current; once it settles, update the summary.
+let scrollT = null;
+$('#strip').addEventListener('scroll', () => {
+  clearTimeout(scrollT);
+  scrollT = setTimeout(windowFromScroll, 120);
+}, { passive: true });
+let resizeT = null;
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (PLAN.length) { renderChart(); scrollToWeek(winStart, false); } }, 150); });
 $('#chart').addEventListener('click', (e) => { const t = e.target.closest('[data-w]'); if (t) { selected = +t.dataset.w; refresh({ week: true }); } });
 $('#chart').addEventListener('keydown', (e) => {
   const t = e.target.closest('[data-w]'); if (!t) return;

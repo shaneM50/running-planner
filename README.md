@@ -88,12 +88,13 @@ Each race card shows how far away it is ("In 17 weeks"). It also warns you if th
 
 ### 4. Read the chart
 
-The plan starts the week you begin and always reaches at least 2 years past today, further if you've added a race beyond that (up to 10 years ahead). It keeps rolling forward as time passes, so there's no need to start a new plan each year. The chart shows 52 weeks at a time, opening 8 weeks before today:
-- **‹ Earlier** and **Later ›** move a quarter (13 weeks) at a time, back through your history or forward to races ahead. The dates on screen are shown between them.
-- **Today** jumps back to the current view.
+The plan starts the week you begin and always reaches at least 2 years past today, further if you've added a race beyond that (up to 10 years ahead). It keeps rolling forward as time passes, so there's no need to start a new plan each year. The chart covers the whole plan and opens 8 weeks before today:
+- **Scroll or swipe it sideways** to move back through your history or forward to races ahead. On a wide screen 52 weeks fit across; on a phone, about half a year. The scale stays pinned on the left.
+- **‹ Earlier** and **Later ›** scroll a quarter (13 weeks) at a time. The dates shown between them are the 52 weeks from the left edge.
+- **Today** scrolls back to now and selects this week.
 - Below the legend, each calendar year shows its planned distance, and what you've logged.
 
-The summary above the chart, and **Export plan PDF**, cover the 52 weeks on screen.
+The summary above the chart, and **Export plan PDF**, cover the 52 weeks from the left edge of the chart.
 
 **Finished weeks are kept as they were.** Once a week is over, its plan (phase, distance, long run and each day's workouts) is saved as it stood. Later changes to races or settings only affect this week and the weeks ahead, and the plan carries on smoothly from what came before. A finished week's plan can't be edited, but you can still log what you ran, tick off sessions, mark it as missed and add notes.
 
@@ -202,7 +203,7 @@ Dates in the PDF use your browser's language, for example "Lunes, 7 dic" in Span
 ### Using it on a phone
 
 Everything works the same on a phone:
-- The chart is wider than the screen, so swipe it sideways to see the whole year. It scrolls to keep the selected week in view.
+- Swipe the chart sideways to move through your plan. It scrolls to keep the selected week in view.
 - The week panel, races and **Your running** stack in a single column.
 - Workout details and exports open as a sheet from the bottom of the screen.
 

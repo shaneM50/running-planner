@@ -109,8 +109,11 @@
       <button type="button" id="navToday">Today</button>
       <button type="button" id="navLater" aria-label="Later weeks">Later ›</button>
     </div>
-    <section class="strip" aria-label="Weekly volume for the year">
-      <svg id="chart" viewBox="0 0 1074 250" role="group" aria-label="52 weeks of the plan, select one to see its sessions"></svg>
+    <section class="strip" id="strip" aria-label="Weekly volume: scroll sideways to move through the plan">
+      <div class="chartrow">
+        <svg id="axis" aria-hidden="true"></svg>
+        <svg id="chart" role="group" aria-label="Every week of the plan, select one to see its sessions"></svg>
+      </div>
     </section>
     <div class="legend" id="legend"></div>
     <div class="years small" id="years" aria-label="Distance by year"></div>

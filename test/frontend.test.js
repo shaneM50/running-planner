@@ -152,3 +152,18 @@ describe('home screen app', () => {
     assert.match(app, /beforeinstallprompt/);
   });
 });
+
+describe('the scrolling chart', () => {
+  test('the scale is pinned while the weeks scroll, and nothing forces the chart’s width', () => {
+    const css = read('styles.css');
+    assert.match(css, /\.strip #axis\{position:sticky;left:0/);
+    assert.ok(!/\.strip svg\{[^}]*min-width/.test(css), 'a minimum width would cover the bars with the scale');
+    assert.match(html, /id="axis"/);
+  });
+
+  test('the chart draws every week of the plan, not just 52', () => {
+    const fn = app.slice(app.indexOf('function renderChart()'), app.indexOf('function renderChartNav()'));
+    assert.match(fn, /PLAN\.forEach/);
+    assert.ok(!/windowWeeks\(\)\.forEach|win\.forEach/.test(fn));
+  });
+});

@@ -31,8 +31,11 @@ h1{font-family:var(--display);font-weight:700;font-size:clamp(2.6rem,6vw,4.2rem)
 .status{font-size:.85rem;color:var(--muted);margin-top:6px;min-height:1.3em}
 
 /* hero strip */
-.strip{margin:26px -20px 0;padding:0 20px;overflow-x:auto}
-.strip svg{display:block;width:100%;min-width:680px;height:auto}
+.strip{margin:26px 0 0;padding:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+.strip .chartrow{display:flex;width:max-content}
+.strip svg{display:block;flex:none}
+/* the km scale stays put while the weeks scroll beneath it */
+.strip #axis{position:sticky;left:0;z-index:1;background:var(--bg)}
 .strip .grid{stroke:var(--line);stroke-width:1}
 .strip .gl{fill:var(--muted);font:500 10px var(--body)}
 .strip .ml{fill:var(--muted);font:500 11px var(--body)}
@@ -177,7 +180,7 @@ dialog{overflow:auto}
 /* Tablets and below */
 @media (max-width:860px){
   .wrap{padding:22px 16px 48px}
-  .strip{margin:20px -16px 0;padding:0 16px}
+  .strip{margin:20px 0 0}
   .planhead{flex-direction:column;gap:6px}
   .planhead > button{margin-top:0}
 }
@@ -192,7 +195,6 @@ dialog{overflow:auto}
   .cols{margin-top:22px;gap:16px}
   .panel + .panel{margin-top:16px}
   /* Wider chart that scrolls sideways, so each week stays tappable */
-  .strip svg{min-width:900px}
   .legend{gap:6px 14px;font-size:.82rem}
   .who #who{display:none}
   .tabs a{padding:14px 8px 12px}
