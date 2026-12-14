@@ -1,10 +1,21 @@
 # Running training planner
 
-A web app for planning a full year of running training around the races you care about.
+A web app for planning your running training around the races you care about. Free and open source under the [MIT licence](LICENSE).
+
+![The plan: a year of weekly volume coloured by training phase, with races marked](docs/screenshots/plan.png)
 
 You tell it your goal races and how much you run now. Each race distance sets how far the plan builds, following established coaching guidelines and erring on the cautious side. It lays out your training from your start date to at least a year ahead, and keeps rolling forward, so you can use it for years: easy base building, harder build and peak blocks, a taper before each key race, and recovery afterwards. Each week gets a day-by-day schedule of workouts. Every workout links to a library entry explaining what it is, why you're doing it, how to run it, and how hard it should feel.
 
-As the year goes on, you tick off sessions, log what you actually ran, keep notes, and swap workouts to fit your life. You can export the whole plan, or any single week, as a PDF to send to a coach, a training partner or yourself. Everything is saved to your account on the server, and the app works on phones, tablets and desktops.
+As the year goes on, you tick off sessions, log what you actually ran, keep notes, and swap workouts to fit your life. You can export the whole plan, or any single week, as a PDF to send to a coach, a training partner or yourself. Everything is saved to your account on the server, and the app works on phones, tablets and desktops, where you can add it to your home screen to open it like an app.
+
+<p>
+  <img src="docs/screenshots/phone-week.png" alt="A week on a phone: each day's workouts, with a strength session added" width="260">
+  <img src="docs/screenshots/library.png" alt="The workout library" width="520">
+</p>
+
+**Quick start:** with Node.js 22.13 or later, run `npm install` and `npm start`, then open http://localhost:3000. No database or email setup is needed to try it. To put your own copy online for free, see [DEPLOYMENT.md](DEPLOYMENT.md).
+
+> **Health note.** This app gives general training guidance, not medical advice. It can't know your health, injuries or how you're feeling on the day. Check with a doctor before starting a new training programme, especially if you have a medical condition or haven't trained for a while, and stop and get advice if you feel pain, dizziness or chest discomfort.
 
 ---
 
@@ -21,6 +32,8 @@ As the year goes on, you tick off sessions, log what you actually ran, keep note
 - [API reference](#api-reference)
 - [Deploying](#deploying)
 - [Limitations and ideas](#limitations-and-ideas)
+- [Contributing](#contributing)
+- [License](#license)
 
 ---
 
@@ -861,7 +874,7 @@ Things it doesn't do yet:
 - **Last save wins.** If you edit your plan on two devices at the same time, the last save overwrites the other.
 - **No pace targets.** Sessions describe effort, not specific paces.
 - **PDF characters.** PDFs support English and Western European languages only. See [Troubleshooting](#troubleshooting).
-- **No browser UI tests.** See [Tests](#tests).
+- **No browser UI tests.** See [Tests](#tests). (`test/frontend.test.js` does check the app script starts without errors.)
 
 Ideas for what to build next:
 
@@ -871,3 +884,14 @@ Ideas for what to build next:
 - Embedding a font in PDFs to support every language
 - Two-factor authentication
 - Browser end-to-end tests with Playwright
+
+## Contributing
+
+Suggestions and fixes are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, test and lint, and what makes a good change. Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+The project is shared as-is: there's no promise of support or a release schedule.
+
+## License
+
+[MIT](LICENSE). You're free to use, change and share it, including commercially, as long as the licence notice stays with it. It comes with no warranty.
+
